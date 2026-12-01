@@ -506,9 +506,8 @@ Oldest first.
     Overview's group cards. Waiting for QA.
   - Done 2026-12-01: snapping rows without peeks, page dots, positions kept for good, L row opens on L0, reader mode
     in windows. Waiting for QA.
-  - **Check first:** on 2026-12-01 the emulator's AI Mode gave no answer and no sources for several searches (Google
-    side or emulator; the reader view could not be checked end to end in a search window). If the phone shows the
-    same, the AI Mode reader needs fixing before anything else.
+  - On 2026-12-01 the emulator's AI Mode gave no answer for a while (slow emulator after a restart); later searches
+    were read fine (16 sources). Not a format change. Reader view still to be checked in a search window.
   - Overview's card shows the first four tabs; the AI Mode tab (L0) has no preview until L0 is shown once.
   - A follow-up typed in an AI window goes to that AI only.
   - Closing could shrink into the group's own card in Overview (needs the card's position from Fenix's tray).
