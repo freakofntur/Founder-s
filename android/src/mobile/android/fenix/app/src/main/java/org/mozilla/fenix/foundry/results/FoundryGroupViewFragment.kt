@@ -21,7 +21,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -344,11 +343,11 @@ private const val LOWER_ASPECT = 0.75f
 
 private val GAP = 10.dp
 
-/** How much of the next window shows at each edge of a row, so you can see there is more both ways. */
-private val PEEK = 22.dp
-
-/** Space from the panel's edge to a row's main windows: the peeking window plus a gap. */
-private val EDGE = PEEK + GAP
+/**
+ * Space from the panel's edge to a row's windows. It equals the gap between windows, so the neighbouring windows sit
+ * exactly at the panel's edges and don't show (owner, 2026-12-01: no slivers at the edges).
+ */
+private val EDGE = GAP
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
 
 @Composable
@@ -389,7 +388,6 @@ private fun GroupView(
                 WindowRow(
                     state = upper,
                     pageSize = PageSize.Fixed(upperWidth),
-                    snap = false,
                     modifier = Modifier.weight(1f),
                 ) { i ->
                     window("U$i", rows.upper[i], i in upperShown, Modifier.fillMaxSize())
@@ -398,7 +396,6 @@ private fun GroupView(
                     WindowRow(
                         state = lower,
                         pageSize = PageSize.Fill,
-                        snap = true,
                         modifier = Modifier.height(lowerHeight),
                     ) { i ->
                         window("L$i", rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
@@ -446,8 +443,8 @@ private fun KeepOpeningUntilMoved(state: PagerState, opening: Int, size: Int, al
 private val rowPositions = HashMap<String, Pair<Int, Int>>()
 
 /**
- * The windows of a free-scrolling row that are more than half on screen. Only these load their pages, so the windows
- * peeking in at the edges stay placeholders (a search only loads what you look at).
+ * The windows of a row that are more than half on screen (two in the upper row, one in the lower). Only these load
+ * their pages, so windows passing by during a swipe stay placeholders (a search only loads what you look at).
  */
 @Composable
 private fun mostlyVisible(state: PagerState) =
@@ -467,20 +464,18 @@ private fun mostlyVisible(state: PagerState) =
 
 /**
  * One row of windows. Every sideways drag anywhere on the row moves the row (owner's rule: inside a window the page
- * only scrolls up and down), see [sidewaysSwipes]. The windows beyond each edge peek in by [PEEK] on both sides.
+ * only scrolls up and down), see [sidewaysSwipes]. Each swipe turns the row by exactly one window.
  */
 @Composable
 private fun WindowRow(
     state: PagerState,
     pageSize: PageSize,
-    snap: Boolean,
     modifier: Modifier,
     page: @Composable (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-    val decay = rememberSplineBasedDecay<Float>()
-    val rowDrag = remember(state) { FoundryRowDrag(state, scope, snap, FLING_DP_PER_S * density, decay) }
+    val rowDrag = remember(state) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density) }
     CompositionLocalProvider(LocalRowDrag provides rowDrag) {
         HorizontalPager(
             state = state,
