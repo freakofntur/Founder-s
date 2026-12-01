@@ -151,8 +151,10 @@ data class FoundrySearchGroup(
         val pages = sources.filter { it.kind == FoundrySource.Kind.PAGE }
         val lowerSources = media.ifEmpty { pages.take(1) }
         val upperSources = if (media.isEmpty()) pages.drop(1) else pages
+        // No sources (yet): an empty U1 says so, instead of leaving a blank space beside Google's results.
+        val sourceSlot: List<FoundryWindow?> = if (sources.isEmpty()) listOf(null) else upperSources
         return FoundryRows(
-            upper = google + upperSources + addedPages,
+            upper = google + sourceSlot + addedPages,
             lower = ai + lowerSources + asks + addedMedia,
         ).shownOnce()
     }

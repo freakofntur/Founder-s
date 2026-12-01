@@ -231,7 +231,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { slot, window, isShown, modifier ->
-                                    Window(slot, window, isShown, search.query, modifier)
+                                    Window(slot, window, isShown, search.query, modifier, noSources = search.hasNoSources)
                                 },
                             )
                         searchGroups != null && plain != null ->
@@ -258,11 +258,19 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     @Composable
-    private fun Window(slot: String, window: FoundryWindow?, isShown: Boolean, query: String, modifier: Modifier) {
+    private fun Window(
+        slot: String,
+        window: FoundryWindow?,
+        isShown: Boolean,
+        query: String,
+        modifier: Modifier,
+        noSources: Boolean = false,
+    ) {
         WindowCard(
             slot = slot,
             window = window,
             query = query,
+            noSources = noSources,
             modifier = modifier,
             onOpen = { tabId -> openPage(tabId) },
             onAsk = { w -> FoundrySearchGroups.ensureTab(requireContext(), groupId, w) },
@@ -637,6 +645,7 @@ private fun WindowCard(
     slot: String,
     window: FoundryWindow?,
     query: String,
+    noSources: Boolean,
     modifier: Modifier,
     onOpen: (tabId: String) -> Unit,
     onAsk: (FoundryWindow) -> Unit,
@@ -656,7 +665,7 @@ private fun WindowCard(
                 Badge(window = window, size = 24.dp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "$slot · ${window?.let(::label) ?: "Reading Google's answer…"}",
+                    text = "$slot · ${window?.let(::label) ?: if (noSources) "No sources yet" else "Reading Google's answer…"}",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -680,6 +689,7 @@ private fun WindowCard(
                         .background(MaterialTheme.colorScheme.surface),
             ) {
                 when {
+                    window == null && noSources -> Placeholder(window = null, text = NO_SOURCES_TEXT, maxLines = 8)
                     window == null -> Placeholder(window = null, text = "Reading Google's AI answer…")
                     window.isAskWindow && window.tabId == null -> AskCard(window = window, query = query, onAsk = onAsk)
                     else -> page(window)
@@ -818,8 +828,13 @@ private fun AskCard(window: FoundryWindow, query: String, onAsk: (FoundryWindow)
     }
 }
 
+/** Shown in U1 when Google's AI answer cited nothing (yet), instead of an empty space. */
+private const val NO_SOURCES_TEXT =
+    "Google's AI answer hasn't cited any sources. If it does, they'll appear here. Meanwhile: Google's results (U0) " +
+        "and the AI answer (L0)."
+
 @Composable
-private fun Placeholder(window: FoundryWindow?, text: String) {
+private fun Placeholder(window: FoundryWindow?, text: String, maxLines: Int = 2) {
     Column(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.Center,
@@ -830,7 +845,7 @@ private fun Placeholder(window: FoundryWindow?, text: String) {
         Text(
             text = text,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
