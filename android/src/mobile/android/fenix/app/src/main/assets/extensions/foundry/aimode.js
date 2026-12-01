@@ -127,6 +127,74 @@
   }
 
   let lastCount = -1;
+  let scrolled = false;
+
+  /** The question bubble: the last piece of text on the page that is exactly the query. */
+  function questionBubble() {
+    const wanted = query.trim().toLowerCase();
+    if (!wanted) {
+      return null;
+    }
+    let last = null;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.data.trim().toLowerCase() === wanted) {
+        last = node.parentElement;
+      }
+    }
+    return last;
+  }
+
+  function scrollerOf(element) {
+    for (let el = element.parentElement; el && el !== document.body; el = el.parentElement) {
+      const overflow = getComputedStyle(el).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  /** The bottom of Google's header bar, which stays fixed at the top while the answer scrolls under it. */
+  function headerBottom() {
+    for (let el = document.elementFromPoint(innerWidth / 2, 2); el; el = el.parentElement) {
+      const position = getComputedStyle(el).position;
+      if (position === "fixed" || position === "sticky") {
+        return el.getBoundingClientRect().bottom;
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * In the Group view's short L0 window, Google's header and its "Ask anything" bar fill most of the space, and the
+   * answer sat just out of sight below the question, so the window looked blank. Once the answer is in, scroll so it
+   * starts right under the header: once, and only if nobody has scrolled the page yet.
+   */
+  function scrollToAnswer() {
+    if (scrolled) {
+      return;
+    }
+    const bubble = questionBubble();
+    if (!bubble) {
+      return;
+    }
+    scrolled = true;
+    const scroller = scrollerOf(bubble);
+    const position = scroller ? scroller.scrollTop : window.scrollY;
+    if (position > 10) {
+      return;
+    }
+    const delta = bubble.getBoundingClientRect().bottom - headerBottom();
+    if (delta <= 0) {
+      return;
+    }
+    if (scroller) {
+      scroller.scrollTop += delta;
+    } else {
+      window.scrollBy(0, delta);
+    }
+  }
 
   /** Sends when the list has grown and held still for one tick, so a half-streamed answer isn't sent. */
   function tick() {
@@ -134,10 +202,13 @@
     if (sources.length > 0 && sources.length === lastCount && sources.length !== sentCount) {
       sentCount = sources.length;
       browser.runtime.sendNativeMessage("foundry", { type: "aimode-sources", query, sources });
+      scrollToAnswer();
     }
     lastCount = sources.length;
     if (Date.now() - started < GIVE_UP_MS) {
       setTimeout(tick, TICK_MS);
+    } else {
+      scrollToAnswer();
     }
   }
 
