@@ -46,15 +46,20 @@
       return;
     }
     cover = document.createElement("foundry-reader");
+    // Sized to the visual viewport (what the window shows), not "inset: 0": on pages wider than the window, such as
+    // cdc.gov, the layout viewport is wider and the reading view was cut off on the right.
     cover.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;overflow-y:auto;display:block;";
+      "position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483647;overflow-x:hidden;overflow-y:auto;" +
+      "display:block;box-sizing:border-box;margin:0;padding:0;";
     const root = cover.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = `
       :host { background: #fff; color: #1d1b20; }
       @media (prefers-color-scheme: dark) { :host { background: #1d1b20; color: #e6e0e9; } a { color: #a8c7fa; } }
-      .page { box-sizing: border-box; max-width: 38em; margin: 0 auto; padding: 14px 12px 48px;
-              font: 15px/1.55 Roboto, "Noto Sans", sans-serif; overflow-wrap: break-word; }
+      .page { box-sizing: border-box; width: 100%; max-width: 38em; margin: 0 auto; padding: 14px 12px 48px;
+              font: 15px/1.55 Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
+      .page * { max-width: 100%; box-sizing: border-box; }
+      ul, ol { padding-left: 1.3em; }
       h1 { text-align: center; font-size: 1.3em; line-height: 1.25; margin: 0.2em 0 0.3em; }
       .site { text-align: center; opacity: 0.65; font-size: 0.8em; margin-bottom: 1.2em; }
       img, video, figure, picture, svg { max-width: 100%; height: auto; display: block; margin: 12px auto; }
@@ -77,12 +82,28 @@
     savedOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     document.documentElement.appendChild(cover);
+    place();
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+  }
+
+  function place() {
+    const viewport = window.visualViewport;
+    if (!cover || !viewport) {
+      return;
+    }
+    cover.style.left = viewport.offsetLeft + "px";
+    cover.style.top = viewport.offsetTop + "px";
+    cover.style.width = viewport.width + "px";
+    cover.style.height = viewport.height + "px";
   }
 
   function hide() {
     if (!cover) {
       return;
     }
+    window.visualViewport?.removeEventListener("resize", place);
+    window.visualViewport?.removeEventListener("scroll", place);
     cover.remove();
     cover = null;
     document.documentElement.style.overflow = savedOverflow;
