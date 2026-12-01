@@ -369,7 +369,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   decides; the reading view is a cover over the page (closed shadow root), so the page underneath is untouched.
   **Open shows the normal page:** whenever a tab becomes the selected tab, its cover is removed (the reading view is a
   window aid; full screen, the real page works fine and keeps its menus, comments and logins). Cost: Readability is
-  parsed on every page load (~90 KB of script); measure on the phone.
+  parsed on every page load (~90 KB of script); measure on the phone. The cover is sized to the visual viewport, not
+  `inset: 0` (pages wider than the window, like cdc.gov, cut it off).
+- **L0 scrolls to the answer:** in the short L0 window Google's header and "Ask anything" bar hide the answer, so
+  `aimode.js` scrolls just past the question bubble once the answer is in (once per load, not if already scrolled).
 - **One group system: Fenix's native tab groups (decided by Founder, 2026-11-28).** Fenix already has full tab groups
   in Overview: create (button, menu, multi-select "Add to group", drag a tab onto a tab), rename and colour ("Edit"),
   close (put away, reopenable), delete (closes its tabs), ungroup, and closing single tabs with Undo. A search group
@@ -380,8 +383,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   - **The native group decides membership.** A window whose tab was closed or moved to another group leaves the rows
     (an AI window goes back to its Ask card); a tab added to a search group in Overview joins the rows after the
     search's own windows (pages above, videos and images below). `FoundrySearchGroup.rows(FoundryGroupTabs)`.
-  - **Empty search groups are deleted** 8 s after their last tab closes (after the Undo message), and leftovers on
-    start-up (`FoundrySearchGroups.cleanUpEmptyGroups`, started from Overview and the Group view).
+  - **Empty groups are deleted** 8 s after their last tab closes (after the Undo message), and leftovers on start-up
+    once tabs are restored (`FoundrySearchGroups.cleanUpEmptyGroups`, started from Overview and the Group view):
+    search groups with no open tabs, and normal groups that had tabs and have none left, open or closed (closing a
+    group only hides it; its tabs stay open). A normal group with no tabs at all is left alone (may be new).
   - Not used: Fenix's own expanded group screen (the Group view replaces it for every group).
 
 ## Decision log (confirmed by the owner; don't regress)
