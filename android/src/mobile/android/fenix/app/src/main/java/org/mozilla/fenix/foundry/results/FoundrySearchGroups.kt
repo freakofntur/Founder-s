@@ -338,9 +338,10 @@ object FoundrySearchGroups {
     }
 
     /**
-     * Deletes search groups whose tabs have all been closed, so Overview doesn't keep listing them with "0 tabs". It
-     * waits [UNDO_GRACE_MS] first, because closing a tab can be undone and the tab should come back to its group. Runs
-     * for the life of the app once started.
+     * Deletes groups whose tabs are all gone (closed, or lost in a restart), open or closed, so Overview doesn't keep
+     * listing them with "0 tabs". Only after the browser has restored its tabs. It waits [UNDO_GRACE_MS] first,
+     * because closing a tab can be undone and the tab should come back to its group. Runs for the life of the app once
+     * started.
      */
     @MainThread
     fun cleanUpEmptyGroups(context: Context) {
@@ -357,7 +358,13 @@ object FoundrySearchGroups {
                 ->
                 val open = browser.tabs.mapTo(HashSet()) { it.id }
                 data.tabGroups
-                    .filter { g -> !g.closed && searches?.containsKey(g.id) == true && g.tabIds.none { it in open } }
+                    .filter { g ->
+                        val isSearch = searches?.containsKey(g.id) == true
+                        // A normal group is only cleaned up once it had tabs and they are all gone (a group just
+                        // made in Overview may be empty on purpose). A closed group's tabs stay open (closing only
+                        // hides it), so a closed group with none left is empty too.
+                        g.tabIds.none { it in open } && (isSearch || g.tabIds.isNotEmpty())
+                    }
                     .map { it.id }
                     .toSet()
             }
