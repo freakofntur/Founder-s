@@ -720,6 +720,9 @@ private fun WindowPage(
         return
     }
     val liveId = id ?: return
+    if (window.wantsReader) {
+        LaunchedEffect(current, liveId) { FoundryReader.attach(context, current, liveId) }
+    }
     var liveView by remember(current) { mutableStateOf<EngineView?>(null) }
     // Overview's card for a group shows its tabs' thumbnails, but the browser only takes them of the selected tab:
     // take one of each window a moment after its page has loaded.

@@ -55,6 +55,10 @@ data class FoundryWindow(
     /** What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group. */
     enum class Role { AI_MODE, GOOGLE, SOURCE, CLAUDE, CHATGPT, TAB }
 
+    /** Whether this window shows its page as a reading view: a plain web page, not an AI, Google or a video. */
+    val wantsReader: Boolean
+        get() = (role == Role.SOURCE || role == Role.TAB) && kind == FoundrySource.Kind.PAGE
+
     /** Whether this is an AI that is only asked when the user says so. */
     val isAskWindow: Boolean
         get() = role == Role.CLAUDE || role == Role.CHATGPT

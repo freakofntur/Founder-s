@@ -356,8 +356,20 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   nav graph). `FoundryResults.showGroup` opens Overview first if needed, then the panel on top. A full-screen
   see-through dialog draws a dim scrim (tap = close) around a rounded panel; no header.
 - **Open** releases every page view first, selects the tab and goes to the browser (a Page). **Back from that Page
-  returns to the Group view** (patch 0009, `FoundryResults.backToGroup`), with the rows where you left them
-  (`rowPositions`, for this run of the app). The address bar's back swipe still goes back within the page.
+  returns to the Group view** (patch 0009, `FoundryResults.backToGroup`). The address bar's back swipe still goes back
+  within the page.
+- **Rows (owner, 2026-12-01):** both rows snap one window per swipe, with no peeks at the edges; page dots under each
+  row (lit = on screen). A search opens on U1/U2 (U0 one swipe back) and **L0, the AI answer**. Every group reopens
+  where it was left, also after a restart (`foundry-group-positions.json`, `FoundrySearchGroups.position`).
+- **Reader mode in windows (decided by Founder, 2026-12-01):** our own built-in extension, not Fenix's ReaderView
+  feature (that one only drives the selected tab through its own toolbar flow). `reader.js` plus Mozilla's
+  Readability 0.4.2 (copied from android-components) runs on every http(s) page but does nothing unless the app says
+  so over the native port `foundryReader` (`FoundryReader.kt`). Windows of plain pages (`FoundryWindow.wantsReader`:
+  sources and plain-group tabs; never Google, AI windows or videos) ask for it; Readability's `isProbablyReaderable`
+  decides; the reading view is a cover over the page (closed shadow root), so the page underneath is untouched.
+  **Open shows the normal page:** whenever a tab becomes the selected tab, its cover is removed (the reading view is a
+  window aid; full screen, the real page works fine and keeps its menus, comments and logins). Cost: Readability is
+  parsed on every page load (~90 KB of script); measure on the phone.
 - **One group system: Fenix's native tab groups (decided by Founder, 2026-11-28).** Fenix already has full tab groups
   in Overview: create (button, menu, multi-select "Add to group", drag a tab onto a tab), rename and colour ("Edit"),
   close (put away, reopenable), delete (closes its tabs), ungroup, and closing single tabs with Undo. A search group
@@ -492,6 +504,11 @@ Oldest first.
   - Done 2026-11-28 (fc788b5, 96ecfa8, c32a845, 4acb23b): Back from a Page returns to the Group view; search groups
     follow Fenix's native groups and empty ones are deleted; animated close plus predictive back; page previews in
     Overview's group cards. Waiting for QA.
+  - Done 2026-12-01: snapping rows without peeks, page dots, positions kept for good, L row opens on L0, reader mode
+    in windows. Waiting for QA.
+  - **Check first:** on 2026-12-01 the emulator's AI Mode gave no answer and no sources for several searches (Google
+    side or emulator; the reader view could not be checked end to end in a search window). If the phone shows the
+    same, the AI Mode reader needs fixing before anything else.
   - Overview's card shows the first four tabs; the AI Mode tab (L0) has no preview until L0 is shown once.
   - A follow-up typed in an AI window goes to that AI only.
   - Closing could shrink into the group's own card in Overview (needs the card's position from Fenix's tray).

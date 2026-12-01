@@ -88,6 +88,11 @@ logins work.
 - **It is a normal tab group in Overview** (2026-11-28): rename, colour, close, delete, ungroup and add or move tabs
   with Fenix's own tools. Closed or moved-out tabs leave the rows; tabs added to the group join them. A search group
   whose tabs are all closed is deleted after the Undo message. Its card in Overview shows previews of its pages.
+- **Rows snap** one window per swipe, with no slivers of the neighbours; **page dots** under each row show how many
+  windows it has and which are on screen. A search opens on U1, U2 and **L0** (the AI answer). A group always reopens
+  where you left it, even after a restart (2026-12-01).
+- **Articles show as a reading view** inside the windows (clean, centred column, title on top); Open shows the normal
+  page (2026-12-01).
 - **The search box** at the bottom starts a new search group (tapping it selects the old query, so typing replaces it).
 - **The follow-up box in an AI window** sends the message to that AI only.
 

@@ -6,11 +6,27 @@
     }
   },
   "name": "Foundry Results",
-  "version": "1.6",
+  "version": "1.7",
   "content_scripts": [
     {
-      "matches": ["https://www.google.com/search*"],
-      "js": ["aimode.js"],
+      "matches": [
+        "https://www.google.com/search*"
+      ],
+      "js": [
+        "aimode.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "readability/readability-readerable-0.4.2.js",
+        "readability/readability-0.4.2.js",
+        "reader.js"
+      ],
       "run_at": "document_idle"
     }
   ],
