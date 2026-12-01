@@ -361,15 +361,16 @@ private fun GroupView(
     onSubmit: (String) -> Unit,
     window: @Composable (slot: String, window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
-    // Coming back to a group (Back from one of its Pages) opens the rows where you left them.
-    val saved = remember(groupId) { rowPositions[groupId] }
+    // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
+    val context = LocalContext.current
+    val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
     val upper = rememberPagerState(initialPage = saved?.first ?: opening) { rows.upper.size }
     val lower = rememberPagerState(initialPage = saved?.second ?: opening) { rows.lower.size }
     val upperMoved = KeepOpeningUntilMoved(upper, opening, rows.upper.size, alreadyMoved = saved != null)
     val lowerMoved = KeepOpeningUntilMoved(lower, opening, rows.lower.size, alreadyMoved = saved != null)
     LaunchedEffect(upper, lower) {
         snapshotFlow { Triple(upper.settledPage, lower.settledPage, upperMoved.value || lowerMoved.value) }
-            .collect { (u, l, moved) -> if (moved) rowPositions[groupId] = u to l }
+            .collect { (u, l, moved) -> if (moved) FoundrySearchGroups.savePosition(context, groupId, u, l) }
     }
 
     // A search whose answer cited nothing: open on Google's own windows instead of the empty source windows.
@@ -466,9 +467,6 @@ private fun KeepOpeningUntilMoved(state: PagerState, opening: Int, size: Int, al
     }
     return moved
 }
-
-/** Where each group's rows were last left (upper, lower), for this run of the app. */
-private val rowPositions = HashMap<String, Pair<Int, Int>>()
 
 /**
  * The windows of a row that are more than half on screen (two in the upper row, one in the lower). Only these load

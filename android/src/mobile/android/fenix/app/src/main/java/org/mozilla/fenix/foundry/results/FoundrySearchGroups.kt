@@ -168,6 +168,12 @@ data class FoundryGroupTabs(
 object FoundrySearchGroups {
     private const val FILE_NAME = "foundry-search-groups.json"
 
+    /** Where each group's rows were left, by group id; kept for every kind of group, search or not. */
+    private const val POSITIONS_FILE = "foundry-group-positions.json"
+
+    /** The most groups whose row positions are remembered; the least recently moved are dropped first. */
+    private const val MAX_POSITIONS = 100
+
     /** The most groups remembered; older ones fall back to Fenix's plain group view. */
     private const val MAX_GROUPS = 50
 
@@ -395,7 +401,55 @@ object FoundrySearchGroups {
         }
     }
 
+    /** Where [groupId]'s rows were last left (upper, lower window), or null if it was never moved. */
+    @MainThread
+    fun position(context: Context, groupId: String): Pair<Int, Int>? = loadPositions(context)[groupId]
+
+    /** Remembers where [groupId]'s rows were left, for good (a small file next to the groups'). */
+    @MainThread
+    fun savePosition(context: Context, groupId: String, upper: Int, lower: Int) {
+        val all = loadPositions(context)
+        if (all[groupId] == upper to lower) return
+        all.remove(groupId)
+        all[groupId] = upper to lower
+        while (all.size > MAX_POSITIONS) all.remove(all.keys.first())
+        savePositions(context, all)
+    }
+
+    private var positions: LinkedHashMap<String, Pair<Int, Int>>? = null
+
+    private fun loadPositions(context: Context): LinkedHashMap<String, Pair<Int, Int>> {
+        positions?.let { return it }
+        val policy = StrictMode.allowThreadDiskReads()
+        val loaded = LinkedHashMap<String, Pair<Int, Int>>()
+        try {
+            val file = File(context.filesDir, POSITIONS_FILE)
+            if (file.exists()) {
+                val json = JSONObject(file.readText())
+                json.keys().forEach { id ->
+                    val pair = json.getJSONArray(id)
+                    loaded[id] = pair.getInt(0) to pair.getInt(1)
+                }
+            }
+        } catch (e: Exception) {
+            loaded.clear()
+        } finally {
+            StrictMode.setThreadPolicy(policy)
+        }
+        positions = loaded
+        return loaded
+    }
+
+    private fun savePositions(context: Context, all: Map<String, Pair<Int, Int>>) {
+        val text =
+            JSONObject().apply { all.forEach { (id, p) -> put(id, JSONArray(listOf(p.first, p.second))) } }.toString()
+        val dir = context.applicationContext
+        scope.launch(io) { File(dir.filesDir, POSITIONS_FILE).writeText(text) }
+    }
+
     private fun forget(context: Context, ids: Set<String>) {
+        val remembered = loadPositions(context)
+        if (ids.any { remembered.remove(it) != null }) savePositions(context, remembered)
         val all = load(context)
         if (ids.none { it in all }) return
         val left = all - ids
