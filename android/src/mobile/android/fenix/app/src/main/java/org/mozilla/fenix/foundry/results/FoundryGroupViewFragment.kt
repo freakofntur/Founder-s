@@ -283,6 +283,7 @@ class FoundryGroupViewFragment : DialogFragment() {
             noSources = noSources,
             modifier = modifier,
             onOpen = { tabId -> openPage(tabId) },
+            onReload = { tabId -> requireComponents.useCases.sessionUseCases.reload(tabId) },
             onAsk = { w -> FoundrySearchGroups.ensureTab(requireContext(), groupId, w) },
         ) { w ->
             WindowPage(
@@ -670,6 +671,7 @@ private fun WindowCard(
     noSources: Boolean,
     modifier: Modifier,
     onOpen: (tabId: String) -> Unit,
+    onReload: (tabId: String) -> Unit,
     onAsk: (FoundryWindow) -> Unit,
     page: @Composable (FoundryWindow) -> Unit,
 ) {
@@ -696,6 +698,17 @@ private fun WindowCard(
                 )
                 val tabId = window?.tabId
                 if (tabId != null) {
+                    // A page that loaded badly (blank, stuck, logged out) can be loaded again without opening it.
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(onClickLabel = "Reload") { onReload(tabId) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = "↻", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                    }
                     TextButton(onClick = { onOpen(tabId) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Text(text = "Open")
                     }
@@ -758,6 +771,9 @@ private fun WindowPage(
     val liveId = id ?: return
     if (window.wantsReader) {
         LaunchedEffect(current, liveId) { FoundryReader.attach(context, current, liveId) }
+    }
+    if (window.role == FoundryWindow.Role.AI_MODE) {
+        LaunchedEffect(current) { FoundrySearchGroups.watchAnswer(context, groupId, current) }
     }
     var liveView by remember(current) { mutableStateOf<EngineView?>(null) }
     // Overview's card for a group shows its tabs' thumbnails, but the browser only takes them of the selected tab:

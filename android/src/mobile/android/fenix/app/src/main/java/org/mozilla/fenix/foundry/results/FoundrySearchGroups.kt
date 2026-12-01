@@ -273,16 +273,27 @@ object FoundrySearchGroups {
             val tabId = openTab(app, id, group.windows.first())
             scope.launch {
                 val session = awaitSession(app, tabId) ?: return@launch
-                FoundryAiMode.watch(engine, session) { sources, done ->
-                    addSources(app, id, sources)
-                    if (done) stopReading(id)
-                }
+                watchAnswer(app, id, session)
             }
         }
         reading.value += id
         main.postDelayed({ addSources(app, id, emptyList()) }, GIVE_UP_MS)
         main.postDelayed({ stopReading(id) }, STOP_READING_MS)
         return id
+    }
+
+    /**
+     * Takes the sources from group [groupId]'s AI Mode page in [session] whenever it reports them. Called when a search
+     * starts, and again whenever its L0 window shows the page: after an app restart, or a reload, nothing else would be
+     * listening, and the sources were lost.
+     */
+    @MainThread
+    fun watchAnswer(context: Context, groupId: String, session: EngineSession) {
+        val app = context.applicationContext
+        FoundryAiMode.watch(app.components.core.engine, session) { sources, done ->
+            addSources(app, groupId, sources)
+            if (done) stopReading(groupId)
+        }
     }
 
     /**
