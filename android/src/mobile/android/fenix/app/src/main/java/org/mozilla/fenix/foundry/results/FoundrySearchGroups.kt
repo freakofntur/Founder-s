@@ -69,8 +69,14 @@ data class FoundryWindow(
  */
 data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryWindow?>) {
     companion object {
-        /** The window a search group's rows open on: U1/U2 and L1, with U0 and L0 (Google's own) one swipe back. */
-        const val OPENING_INDEX = 1
+        /**
+         * The window a search group's upper row opens on: U1 and U2 (the cited pages), with U0 (Google's results) one
+         * swipe back.
+         */
+        const val UPPER_OPENING = 1
+
+        /** The lower row opens on L0, Google's AI answer: often good enough as a first read (owner, 2026-12-01). */
+        const val LOWER_OPENING = 0
 
         /**
          * Lays out a normal tab group (no search, no AI answer) the same way a search group lays out its sources:

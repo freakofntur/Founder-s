@@ -224,7 +224,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                             GroupView(
                                 groupId = groupId,
                                 rows = search.rows(tabs),
-                                opening = FoundryRows.OPENING_INDEX,
+                                upperOpening = FoundryRows.UPPER_OPENING,
+                                lowerOpening = FoundryRows.LOWER_OPENING,
                                 openAtStart = search.hasNoSources,
                                 query = search.query,
                                 onSubmit = ::submit,
@@ -239,7 +240,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 GroupView(
                                     groupId = groupId,
                                     rows = FoundryRows.forTabs(plain),
-                                    opening = 0,
+                                    upperOpening = 0,
+                                    lowerOpening = 0,
                                     openAtStart = false,
                                     query = "",
                                     onSubmit = ::submit,
@@ -355,7 +357,8 @@ private val CARD_SHAPE = RoundedCornerShape(16.dp)
 private fun GroupView(
     groupId: String,
     rows: FoundryRows,
-    opening: Int,
+    upperOpening: Int,
+    lowerOpening: Int,
     openAtStart: Boolean,
     query: String,
     onSubmit: (String) -> Unit,
@@ -364,10 +367,10 @@ private fun GroupView(
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
     val context = LocalContext.current
     val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
-    val upper = rememberPagerState(initialPage = saved?.first ?: opening) { rows.upper.size }
-    val lower = rememberPagerState(initialPage = saved?.second ?: opening) { rows.lower.size }
-    val upperMoved = KeepOpeningUntilMoved(upper, opening, rows.upper.size, alreadyMoved = saved != null)
-    val lowerMoved = KeepOpeningUntilMoved(lower, opening, rows.lower.size, alreadyMoved = saved != null)
+    val upper = rememberPagerState(initialPage = saved?.first ?: upperOpening) { rows.upper.size }
+    val lower = rememberPagerState(initialPage = saved?.second ?: lowerOpening) { rows.lower.size }
+    val upperMoved = KeepOpeningUntilMoved(upper, upperOpening, rows.upper.size, alreadyMoved = saved != null)
+    val lowerMoved = KeepOpeningUntilMoved(lower, lowerOpening, rows.lower.size, alreadyMoved = saved != null)
     LaunchedEffect(upper, lower) {
         snapshotFlow { Triple(upper.settledPage, lower.settledPage, upperMoved.value || lowerMoved.value) }
             .collect { (u, l, moved) -> if (moved) FoundrySearchGroups.savePosition(context, groupId, u, l) }
@@ -376,8 +379,8 @@ private fun GroupView(
     // A search whose answer cited nothing: open on Google's own windows instead of the empty source windows.
     LaunchedEffect(openAtStart) {
         if (openAtStart && saved == null) {
-            if (upper.currentPage == opening) upper.animateScrollToPage(0)
-            if (lower.currentPage == opening) lower.animateScrollToPage(0)
+            if (upper.currentPage == upperOpening) upper.animateScrollToPage(0)
+            if (lower.currentPage == lowerOpening) lower.animateScrollToPage(0)
         }
     }
 
