@@ -460,6 +460,10 @@ Oldest first.
   `assets/extensions/foundry`, or the old script keeps running.
 - YouTube's `www` address redirects to `m.` on phones, and Fenix's "open in the YouTube app?" check stops that redirect
   in a tab that isn't selected. Load `m.youtube.com` directly.
+- **Tabs come back after start-up** (`BrowserState.restoreComplete`). Before that, a remembered tab id isn't in the
+  store: never treat it as closed or open a replacement (this showed the same AI Mode page in two windows, 8600b12).
+- **Private browsing blocks screenshots** (FLAG_SECURE): a black `screencap` with a live status bar means Foundry is
+  in private mode; switch back with the mask button.
 - **Testing on the emulator:** it is slow, so adb taps and swipes can land on a screen that hasn't appeared yet (a
   swipe in Overview dragged tabs into a new group; a tap may have hit "Close all tabs"). Screenshot before every
   gesture, use swipes of 800 ms, and wait for the keyboard (`dumpsys input_method | grep mInputShown=true`) before
@@ -506,8 +510,9 @@ Oldest first.
     Overview's group cards. Waiting for QA.
   - Done 2026-12-01: snapping rows without peeks, page dots, positions kept for good, L row opens on L0, reader mode
     in windows. Waiting for QA.
-  - On 2026-12-01 the emulator's AI Mode gave no answer for a while (slow emulator after a restart); later searches
-    were read fine (16 sources). Not a format change. Reader view still to be checked in a search window.
+  - AI Mode's source format is unchanged (2026-12-02: 16 sources read for a test search), but on the slow emulator
+    the answer can take ~3 minutes, long after the 45 s give-up; late sources still join. U1 now says "No sources
+    yet" (e640754). One tab is never shown in two windows (8600b12).
   - Overview's card shows the first four tabs; the AI Mode tab (L0) has no preview until L0 is shown once.
   - A follow-up typed in an AI window goes to that AI only.
   - Closing could shrink into the group's own card in Overview (needs the card's position from Fenix's tray).
