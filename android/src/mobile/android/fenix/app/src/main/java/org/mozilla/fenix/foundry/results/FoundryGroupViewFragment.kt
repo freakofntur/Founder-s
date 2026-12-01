@@ -113,6 +113,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import mozilla.components.browser.state.action.ContentAction
 import mozilla.components.browser.state.selector.findTab
@@ -703,7 +704,10 @@ private fun WindowPage(
     val context = LocalContext.current
     var tabId by remember(window.key) { mutableStateOf<String?>(null) }
     LaunchedEffect(window.key, show) {
-        if (show && tabId == null) tabId = FoundrySearchGroups.ensureTab(context, groupId, window)
+        if (show && tabId == null) {
+            context.components.core.store.flow().first { it.restoreComplete }
+            tabId = FoundrySearchGroups.ensureTab(context, groupId, window)
+        }
     }
     val id = tabId
     val session by produceState<EngineSession?>(initialValue = null, id) {

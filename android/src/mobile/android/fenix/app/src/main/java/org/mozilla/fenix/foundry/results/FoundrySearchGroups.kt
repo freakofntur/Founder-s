@@ -72,6 +72,13 @@ data class FoundryWindow(
  *   cites), then the AI ask windows.
  */
 data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryWindow?>) {
+    /** Drops any window whose tab is already shown in an earlier window: a page can only be shown in one place. */
+    fun shownOnce(): FoundryRows {
+        val used = HashSet<String>()
+        fun List<FoundryWindow?>.once() = filter { w -> w?.tabId == null || used.add(w.tabId) }
+        return FoundryRows(upper.once(), lower.once())
+    }
+
     companion object {
         /**
          * The window a search group's upper row opens on: U1 and U2 (the cited pages), with U0 (Google's results) one
@@ -130,11 +137,13 @@ data class FoundrySearchGroup(
         val ai = listOfNotNull(window(FoundryWindow.Role.AI_MODE))
         val google = listOfNotNull(window(FoundryWindow.Role.GOOGLE))
         val asks = listOfNotNull(window(FoundryWindow.Role.CLAUDE), window(FoundryWindow.Role.CHATGPT))
-        val added = live?.tabs.orEmpty().filter { it.tabId !in placed }
+        // A stray copy of the search's own Google pages (left by an older build) is not a source.
+        val added = live?.tabs.orEmpty().filter { it.tabId !in placed && !isGoogleSearch(it.url) }
         val addedPages = added.filter { it.kind == FoundrySource.Kind.PAGE }
         val addedMedia = added.filter { it.kind != FoundrySource.Kind.PAGE }
         if (!sourcesRead) {
             return FoundryRows(upper = google + listOf(null, null) + addedPages, lower = ai + null + asks + addedMedia)
+                .shownOnce()
         }
 
         val sources = kept.filter { it.role == FoundryWindow.Role.SOURCE }
@@ -145,13 +154,20 @@ data class FoundrySearchGroup(
         return FoundryRows(
             upper = google + upperSources + addedPages,
             lower = ai + lowerSources + asks + addedMedia,
-        )
+        ).shownOnce()
+    }
+
+    private fun isGoogleSearch(url: String): Boolean {
+        val uri = Uri.parse(url)
+        return uri.host.orEmpty().matches(GOOGLE_HOST) && uri.path == "/search"
     }
 
     /** Whether the answer was read and cited nothing, so the view should open on Google's own windows instead. */
     val hasNoSources: Boolean
         get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE }
 }
+
+private val GOOGLE_HOST = Regex("""(www\.)?google\.[a-z.]+""")
 
 /**
  * What the browser's own tab group holds right now, for laying out a search group by it.
@@ -261,6 +277,9 @@ object FoundrySearchGroups {
     fun ensureTab(context: Context, groupId: String, window: FoundryWindow): String {
         val store = context.components.core.store
         val tab = window.tabId?.let { store.state.findTab(it) }
+        // Before the browser has restored its tabs, a remembered tab isn't gone, just not back yet: opening a new tab
+        // for it here left the old one in the group, so the same page showed in two windows.
+        if (tab == null && window.tabId != null && !store.state.restoreComplete) return window.tabId
         if (tab != null) {
             if (tab.engineState.engineSession == null) {
                 store.dispatch(EngineAction.CreateEngineSessionAction(tab.id))
