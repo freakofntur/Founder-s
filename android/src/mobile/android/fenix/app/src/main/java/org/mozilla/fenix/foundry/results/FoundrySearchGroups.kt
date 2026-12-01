@@ -211,6 +211,16 @@ object FoundrySearchGroups {
     /** How long to wait for Google's AI answer before showing the group without sources. */
     private const val GIVE_UP_MS = 45_000L
 
+    /** How long a search shows that it is still reading Google's answer, at most (sources can come later still). */
+    private const val STOP_READING_MS = 200_000L
+
+    /** Searches whose AI answer is still being read, for the Group view's progress line. Not saved. */
+    val reading = MutableStateFlow<Set<String>>(emptySet())
+
+    private fun stopReading(id: String) {
+        reading.value -= id
+    }
+
     /** How long to wait for a new tab's page session. */
     private const val SESSION_TIMEOUT_MS = 10_000L
 
@@ -263,10 +273,15 @@ object FoundrySearchGroups {
             val tabId = openTab(app, id, group.windows.first())
             scope.launch {
                 val session = awaitSession(app, tabId) ?: return@launch
-                FoundryAiMode.watch(engine, session) { sources -> addSources(app, id, sources) }
+                FoundryAiMode.watch(engine, session) { sources, done ->
+                    addSources(app, id, sources)
+                    if (done) stopReading(id)
+                }
             }
         }
+        reading.value += id
         main.postDelayed({ addSources(app, id, emptyList()) }, GIVE_UP_MS)
+        main.postDelayed({ stopReading(id) }, STOP_READING_MS)
         return id
     }
 

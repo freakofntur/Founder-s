@@ -13,8 +13,10 @@
     return;
   }
   const query = params.get("q") || "";
-  const TICK_MS = 2000;
-  const GIVE_UP_MS = 60000;
+  const TICK_MS = 1500;
+  const GIVE_UP_MS = 180000;
+  /** The answer counts as finished once its list of sources has held still for this many checks. */
+  const STILL_TICKS = 4;
   const started = Date.now();
   let sentCount = -1;
 
@@ -127,6 +129,7 @@
   }
 
   let lastCount = -1;
+  let stillTicks = 0;
   let scrolled = false;
 
   /** The question bubble: the last piece of text on the page that is exactly the query. */
@@ -196,20 +199,31 @@
     }
   }
 
-  /** Sends when the list has grown and held still for one tick, so a half-streamed answer isn't sent. */
+  function send(sources, done) {
+    sentCount = sources.length;
+    browser.runtime.sendNativeMessage("foundry", { type: "aimode-sources", query, sources, done });
+  }
+
+  /**
+   * Sends the sources as soon as the answer cites some, and again whenever the list grows, so the first windows fill
+   * while the answer is still streaming (the app only ever adds windows after the ones it has). When the list has held
+   * still for a few checks, or at the give-up, it sends a last time with `done`.
+   */
   function tick() {
     const sources = collect();
-    if (sources.length > 0 && sources.length === lastCount && sources.length !== sentCount) {
-      sentCount = sources.length;
-      browser.runtime.sendNativeMessage("foundry", { type: "aimode-sources", query, sources });
-      scrollToAnswer();
-    }
+    stillTicks = sources.length === lastCount ? stillTicks + 1 : 0;
     lastCount = sources.length;
-    if (Date.now() - started < GIVE_UP_MS) {
-      setTimeout(tick, TICK_MS);
-    } else {
+    const finished = sources.length > 0 && stillTicks >= STILL_TICKS;
+    const timedOut = Date.now() - started >= GIVE_UP_MS;
+    if (finished || timedOut) {
+      send(sources, true);
       scrollToAnswer();
+      return;
     }
+    if (sources.length > 0 && sources.length !== sentCount) {
+      send(sources, false);
+    }
+    setTimeout(tick, TICK_MS);
   }
 
   setTimeout(tick, TICK_MS);

@@ -95,9 +95,13 @@ object FoundryAiMode {
         )
     }
 
-    /** Calls [onSources] on the main thread each time the AI Mode page in [session] reports its cited sources. */
+    /**
+     * Calls [onSources] on the main thread each time the AI Mode page in [session] reports its cited sources: first as
+     * soon as the answer cites some (the list grows as the answer streams), then once more with `done` when it has
+     * finished or given up.
+     */
     @MainThread
-    fun watch(engine: Engine, session: EngineSession, onSources: (List<FoundrySource>) -> Unit) {
+    fun watch(engine: Engine, session: EngineSession, onSources: (List<FoundrySource>, done: Boolean) -> Unit) {
         withExtension(engine) { installed ->
             installed.registerContentMessageHandler(
                 session,
@@ -105,7 +109,8 @@ object FoundryAiMode {
                 object : MessageHandler {
                     override fun onMessage(message: Any, source: EngineSession?): Any? {
                         val sources = parse(message) ?: return null
-                        main.post { onSources(sources) }
+                        val done = (message as? JSONObject)?.optBoolean("done") == true
+                        main.post { onSources(sources, done) }
                         return null
                     }
                 },

@@ -210,6 +210,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                 val context = LocalContext.current
                 val searchGroups by FoundrySearchGroups.groups(context).collectAsState()
                 val search = searchGroups?.get(groupId)
+                val readingIds by FoundrySearchGroups.reading.collectAsState()
+                val isReading = groupId in readingIds
                 val tabs by produceState<FoundryGroupTabs?>(initialValue = null, groupId) {
                     FoundrySearchGroups.tabsOf(context, groupId).collect { value = it }
                 }
@@ -225,13 +227,21 @@ class FoundryGroupViewFragment : DialogFragment() {
                             GroupView(
                                 groupId = groupId,
                                 rows = search.rows(tabs),
+                                status = if (isReading) readingStatus(search) else null,
                                 upperOpening = FoundryRows.UPPER_OPENING,
                                 lowerOpening = FoundryRows.LOWER_OPENING,
                                 openAtStart = search.hasNoSources,
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { slot, window, isShown, modifier ->
-                                    Window(slot, window, isShown, search.query, modifier, noSources = search.hasNoSources)
+                                    Window(
+                                        slot,
+                                        window,
+                                        isShown,
+                                        search.query,
+                                        modifier,
+                                        noSources = search.hasNoSources && !isReading,
+                                    )
                                 },
                             )
                         searchGroups != null && plain != null ->
@@ -366,6 +376,7 @@ private val CARD_SHAPE = RoundedCornerShape(16.dp)
 private fun GroupView(
     groupId: String,
     rows: FoundryRows,
+    status: String? = null,
     upperOpening: Int,
     lowerOpening: Int,
     openAtStart: Boolean,
@@ -419,6 +430,17 @@ private fun GroupView(
                     RowDots(count = rows.lower.size, shown = lowerShown)
                 }
             }
+        }
+        if (status != null) {
+            Text(
+                text = status,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         SearchBar(query = query, onSubmit = onSubmit)
     }
@@ -825,6 +847,16 @@ private fun AskCard(window: FoundryWindow, query: String, onAsk: (FoundryWindow)
         )
         Spacer(modifier = Modifier.height(12.dp))
         Button(onClick = { onAsk(window) }) { Text(text = "Ask ${window.title}") }
+    }
+}
+
+/** The progress line while Google's answer is being read: how many sources it has cited so far. */
+private fun readingStatus(search: FoundrySearchGroup): String {
+    val count = search.windows.count { it.role == FoundryWindow.Role.SOURCE }
+    return when (count) {
+        0 -> "Reading Google's AI answer…"
+        1 -> "Reading Google's AI answer… 1 source so far"
+        else -> "Reading Google's AI answer… $count sources so far"
     }
 }
 
