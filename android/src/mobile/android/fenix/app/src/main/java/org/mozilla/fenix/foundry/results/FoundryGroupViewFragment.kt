@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -392,7 +393,9 @@ private fun GroupView(
                 ) { i ->
                     window("U$i", rows.upper[i], i in upperShown, Modifier.fillMaxSize())
                 }
+                RowDots(count = rows.upper.size, shown = upperShown)
                 if (rows.lower.isNotEmpty()) {
+                    val lowerShown by mostlyVisible(lower)
                     WindowRow(
                         state = lower,
                         pageSize = PageSize.Fill,
@@ -400,12 +403,37 @@ private fun GroupView(
                     ) { i ->
                         window("L$i", rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
+                    RowDots(count = rows.lower.size, shown = lowerShown)
                 }
             }
         }
         SearchBar(query = query, onSubmit = onSubmit)
     }
 }
+
+/**
+ * One small dot per window in a row, like the home screen's page dots; the dots of the windows on screen are lit.
+ * Placed under the row (owner, 2026-12-01).
+ */
+@Composable
+private fun RowDots(count: Int, shown: Set<Int>) {
+    val lit = MaterialTheme.colorScheme.onSurface
+    val dim = lit.copy(alpha = DIM_DOT_ALPHA)
+    Row(
+        modifier = Modifier.fillMaxWidth().height(DOT_SIZE).offset(y = -GAP / 2),
+        horizontalArrangement = Arrangement.spacedBy(DOT_SIZE, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(if (i in shown) lit else dim))
+        }
+    }
+}
+
+private val DOT_SIZE = 6.dp
+
+/** How strongly the dots of windows that are off screen show. */
+private const val DIM_DOT_ALPHA = 0.25f
 
 /**
  * Keeps a row on its [opening] window while its windows change underneath, until the person moves the row.
