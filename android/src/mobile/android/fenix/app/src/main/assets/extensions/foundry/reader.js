@@ -104,6 +104,7 @@
     site.textContent = article.siteName || location.hostname.replace(/^www\./, "");
     const body = document.createElement("div");
     body.innerHTML = article.content;
+    tidy(body);
     page.append(title, site, body);
     root.append(style, page);
     savedOverflow = document.documentElement.style.overflow;
@@ -123,6 +124,23 @@
     cover.style.top = viewport.offsetTop + "px";
     cover.style.width = viewport.width + "px";
     cover.style.height = viewport.height + "px";
+  }
+
+  /**
+   * Readability keeps some page furniture: "Skip to main content" links, screen-reader-only text and navigation. None
+   * of it belongs in a reading view.
+   */
+  function tidy(root) {
+    root
+      .querySelectorAll('nav, [role="navigation"], .sr-only, .visually-hidden, .screen-reader-text, .skip-link')
+      .forEach(node => node.remove());
+    const furniture = /^(skip to|skip navigation|jump to|back to top|return to top)/i;
+    for (const link of root.querySelectorAll("a")) {
+      if (furniture.test(link.textContent.trim())) {
+        const block = link.closest("p, li, div");
+        (block && block.textContent.trim() === link.textContent.trim() ? block : link).remove();
+      }
+    }
   }
 
   function hide() {
