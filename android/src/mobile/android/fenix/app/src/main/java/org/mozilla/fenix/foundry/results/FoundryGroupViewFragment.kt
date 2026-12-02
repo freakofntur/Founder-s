@@ -58,7 +58,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -683,13 +682,15 @@ private fun WindowCard(
     ) {
         Column {
             Row(
-                modifier = Modifier.fillMaxWidth().height(40.dp).padding(start = 10.dp, end = 2.dp),
+                modifier = Modifier.fillMaxWidth().height(40.dp).padding(start = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Badge(window = window, size = 24.dp)
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                val what = window?.let(::label) ?: if (noSources) "No sources yet" else "Reading Google's answer…"
+                // The upper row's windows are narrow: the site matters more than the slot name there.
                 Text(
-                    text = "$slot · ${window?.let(::label) ?: if (noSources) "No sources yet" else "Reading Google's answer…"}",
+                    text = if (slot.startsWith("U")) what else "$slot · $what",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -702,16 +703,23 @@ private fun WindowCard(
                     Box(
                         modifier =
                             Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .clickable(onClickLabel = "Reload") { onReload(tabId) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(text = "↻", fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                        Text(text = "↻", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
                     }
-                    TextButton(onClick = { onOpen(tabId) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(text = "Open")
-                    }
+                    Text(
+                        text = "Open",
+                        modifier =
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpen(tabId) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
             Box(
