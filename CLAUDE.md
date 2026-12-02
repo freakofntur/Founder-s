@@ -539,6 +539,14 @@ Oldest first.
 - **Two menus**, whose positions may change:
   - `>`: profile, saved and active tabs, reading lists.
   - `⋮`: a traditional browser menu.
+  - **Proposal (Founder, 2026-12-02, needs the owner's OK before building):** the home screen already shows a `<` mask
+    button (private browsing) top left and a `>` reading-list button top right. Make `>` the "my stuff" sheet: a
+    bottom sheet (thumb reach) with the profile/account row, then Saved (bookmarks), Active (open tabs and groups,
+    jumping to Overview), Reading list, History. Keep `⋮` on the toolbar as Fenix's own menu, trimmed of items that
+    move into `>`. Open questions: should `>` also show on Pages (not only home)? Should the profile be a Foundry
+    account or Firefox Sync? Nothing is built yet.
+  - **Closing into the group's card** (instead of shrink-and-fade): needs the card's position from Fenix's tray
+    (a small patch to read it). Worth doing after the owner's phone test of the current animation.
 - Result priority using a small ML model (SLM) for ranking.
 - **Later:**
   - Asking several AIs at once.
