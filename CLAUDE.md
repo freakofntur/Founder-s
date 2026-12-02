@@ -56,8 +56,9 @@ accordingly. Say so plainly when something is a poor use of time. Ask before big
   - Time to first sources: 70–90 s on the emulator (the AI answer itself is slow here); sources now fill in while
     the answer streams, and the AI answer shows in L0 as soon as it is done.
   - Not measured yet: Readability's cost per page load, and the same numbers on a real mid-range phone.
-  - **Next step to consider:** when the Group view closes, unload (suspend) the pages of its windows except the
-    last ones looked at; they reload when shown again. Each search can otherwise keep 10+ pages in memory.
+  - **Done (2026-12-02):** when the Group view panel closes, the group's pages are unloaded (suspended) except the
+    ones on screen, the AI answer and the selected tab; they reload when shown again. On the emulator, unloading
+    one page freed about 60 MB. Opening a Page (Open) does not unload anything, so Back is instant.
 - **Release readiness (required before anyone else installs it; not started, needs the owner's go-ahead):**
   - Turn off or replace Mozilla telemetry (Glean), crash reporting and Mozilla API keys.
   - Use Foundry's own `applicationId` instead of `org.mozilla.fenix.debug`, and a release signing key.

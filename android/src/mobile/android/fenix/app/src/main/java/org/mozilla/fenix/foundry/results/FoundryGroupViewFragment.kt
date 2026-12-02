@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.TextureView
 import android.view.View
@@ -61,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
@@ -115,6 +118,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import mozilla.components.browser.state.action.ContentAction
+import mozilla.components.browser.state.action.EngineAction
 import mozilla.components.browser.state.selector.findTab
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.EngineView
@@ -214,11 +218,15 @@ class FoundryGroupViewFragment : DialogFragment() {
                 val tabs by produceState<FoundryGroupTabs?>(initialValue = null, groupId) {
                     FoundrySearchGroups.tabsOf(context, groupId).collect { value = it }
                 }
+                SideEffect {
+                    groupTabIds = tabs?.tabs?.mapNotNull { it.tabId }.orEmpty()
+                    keepLoaded = listOfNotNull(search?.windows?.firstOrNull { it.role == FoundryWindow.Role.AI_MODE }?.tabId)
+                }
                 Overlay(
                     closing = closing,
                     backDrag = backDrag,
                     onOutside = ::close,
-                    onClosed = ::dismissAllowingStateLoss,
+                    onClosed = ::closed,
                 ) {
                     val plain = tabs?.tabs
                     when {
@@ -275,6 +283,10 @@ class FoundryGroupViewFragment : DialogFragment() {
         modifier: Modifier,
         noSources: Boolean = false,
     ) {
+        val tabId = window?.tabId
+        if (tabId != null) {
+            SideEffect { if (isShown) shownTabs += tabId else shownTabs -= tabId }
+        }
         WindowCard(
             slot = slot,
             window = window,
@@ -299,6 +311,20 @@ class FoundryGroupViewFragment : DialogFragment() {
     private fun close() {
         freeze()
         closing = true
+    }
+
+    /** The group's tabs, the windows on screen, and tabs never to unload (the AI answer), for [unloadHiddenPages]. */
+    private var groupTabIds: List<String> = emptyList()
+    private val shownTabs = mutableSetOf<String>()
+    private var keepLoaded: List<String> = emptyList()
+
+    /** The closing animation has finished: go, and let go of the pages nobody is looking at. */
+    private fun closed() {
+        val app = requireContext().applicationContext
+        val unload = groupTabIds - shownTabs - keepLoaded.toSet()
+        dismissAllowingStateLoss()
+        // After the panel's page views have let go of their pages.
+        Handler(Looper.getMainLooper()).postDelayed({ unloadHiddenPages(app, unload) }, UNLOAD_DELAY_MS)
     }
 
     override fun onResume() {
@@ -349,6 +375,9 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     private companion object {
+        /** How long after the panel closes before its hidden pages are unloaded. */
+        const val UNLOAD_DELAY_MS = 600L
+
         /** How long after this screen appears before its windows take their pages (see [pagesAllowed]). */
         const val PAGE_HANDOVER_DELAY_MS = 250L
     }
@@ -834,6 +863,19 @@ private fun WindowPage(
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.FillBounds,
         )
+    }
+}
+
+/**
+ * Unloads (suspends) [tabIds]' pages when a group's panel closes, except the selected tab: each search can otherwise
+ * keep 10+ pages in memory (about 70 MB each on the emulator). The browser keeps their state; a window reloads its
+ * page the next time it is shown. The pages on screen when the panel closed, and the AI answer, stay loaded.
+ */
+private fun unloadHiddenPages(context: Context, tabIds: List<String>) {
+    val store = context.components.core.store
+    val selected = store.state.selectedTabId
+    tabIds.filter { it != selected && store.state.findTab(it)?.engineState?.engineSession != null }.forEach {
+        store.dispatch(EngineAction.SuspendEngineSessionAction(it))
     }
 }
 
