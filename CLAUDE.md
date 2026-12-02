@@ -46,6 +46,18 @@ accordingly. Say so plainly when something is a poor use of time. Ask before big
 - **Core first:** service tabs is what makes Foundry worth installing. Gesture tuning waits unless something is broken.
 - **Performance budget:** a search must not load every service. Cards load only when landed on; peeking neighbours show
   a placeholder. Measure memory, data and time-to-first-card on a mid-range phone before adding services.
+- **Measured (2026-12-02, emulator: Pixel 8 AVD, 2.5 GB RAM, software graphics, debug build; RSS of all Foundry
+  processes from `dumpsys meminfo`, so treat as relative):**
+  - Fresh start on the home screen: 903 MB, 3 processes (1 content).
+  - A search's Group view open, 3 windows live (U1, U2 in reader view, L0): 985 MB, 6 content processes.
+  - After swiping the upper row to U4/U5 (3 more pages): 1,200 MB. About 70 MB per extra page.
+  - After closing the Group view: 1,125 MB. Pages stay loaded as ordinary background tabs until Gecko unloads them
+    under memory pressure.
+  - Time to first sources: 70–90 s on the emulator (the AI answer itself is slow here); sources now fill in while
+    the answer streams, and the AI answer shows in L0 as soon as it is done.
+  - Not measured yet: Readability's cost per page load, and the same numbers on a real mid-range phone.
+  - **Next step to consider:** when the Group view closes, unload (suspend) the pages of its windows except the
+    last ones looked at; they reload when shown again. Each search can otherwise keep 10+ pages in memory.
 - **Release readiness (required before anyone else installs it; not started, needs the owner's go-ahead):**
   - Turn off or replace Mozilla telemetry (Glean), crash reporting and Mozilla API keys.
   - Use Foundry's own `applicationId` instead of `org.mozilla.fenix.debug`, and a release signing key.
