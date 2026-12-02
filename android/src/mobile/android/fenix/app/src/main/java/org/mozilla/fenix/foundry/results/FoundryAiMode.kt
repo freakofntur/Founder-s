@@ -14,6 +14,8 @@ import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.webextension.MessageHandler
 import mozilla.components.concept.engine.webextension.WebExtension
 import org.json.JSONObject
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * A page that Google's AI answer cites, in the order the answer cites it.
@@ -62,6 +64,28 @@ object FoundryAiMode {
     private var extension: WebExtension? = null
     private var installing = false
     private val waiting = mutableListOf<(WebExtension) -> Unit>()
+    private val watched: MutableSet<EngineSession> = Collections.newSetFromMap(WeakHashMap())
+    private val progress = WeakHashMap<EngineSession, Progress>()
+
+    /**
+     * What one AI Mode page has reported so far. Each report could arrive twice, and sometimes from two copies of the
+     * reader with different counts (seen on the emulator), so only a report that adds sources, or the first "done",
+     * is taken.
+     */
+    private class Progress {
+        private var most = 0
+        private var finished = false
+
+        @Synchronized
+        fun takes(json: JSONObject): Boolean {
+            val done = json.optBoolean("done")
+            val count = json.optJSONArray("sources")?.length() ?: 0
+            if (count <= most && !(done && !finished)) return false
+            most = maxOf(most, count)
+            finished = finished || done
+            return true
+        }
+    }
 
     /**
      * Runs [block] once Foundry's extension is installed. Built-in extensions are registered again on every app start,
@@ -102,14 +126,19 @@ object FoundryAiMode {
      */
     @MainThread
     fun watch(engine: Engine, session: EngineSession, onSources: (List<FoundrySource>, done: Boolean) -> Unit) {
+        // One listener per page: the search start and the L0 window both ask, and two listeners made every message
+        // arrive twice (registering is not visible to hasContentMessageHandler straight away, so keep our own list).
+        if (!watched.add(session)) return
         withExtension(engine) { installed ->
             installed.registerContentMessageHandler(
                 session,
                 APP_NAME,
                 object : MessageHandler {
                     override fun onMessage(message: Any, source: EngineSession?): Any? {
+                        val json = message as? JSONObject ?: return null
+                        if (!progress.getOrPut(session) { Progress() }.takes(json)) return null
                         val sources = parse(message) ?: return null
-                        val done = (message as? JSONObject)?.optBoolean("done") == true
+                        val done = json.optBoolean("done")
                         main.post { onSources(sources, done) }
                         return null
                     }

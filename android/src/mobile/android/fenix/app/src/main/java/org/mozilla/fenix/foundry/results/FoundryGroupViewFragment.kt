@@ -793,8 +793,11 @@ private fun WindowPage(
 ) {
     val context = LocalContext.current
     var tabId by remember(window.key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(window.key, show) {
-        if (show && tabId == null) {
+    // The search opens the AI answer's tab itself, once Foundry's extension is ready (so the answer can be read). Until
+    // then L0 waits: opening it here as well made a second AI Mode tab that asked Google twice and reported twice.
+    val waitsForSearch = window.role == FoundryWindow.Role.AI_MODE && window.tabId == null
+    LaunchedEffect(window.key, show, waitsForSearch) {
+        if (show && tabId == null && !waitsForSearch) {
             context.components.core.store.flow().first { it.restoreComplete }
             tabId = FoundrySearchGroups.ensureTab(context, groupId, window)
         }

@@ -8,6 +8,11 @@
  * grows and has held still for one check.
  */
 (function () {
+  // Run once per page, even if the script is injected twice.
+  if (window.foundryAiModeRunning) {
+    return;
+  }
+  window.foundryAiModeRunning = true;
   const params = new URLSearchParams(location.search);
   if (params.get("udm") !== "50") {
     return;
