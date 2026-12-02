@@ -482,6 +482,8 @@ Oldest first.
   store: never treat it as closed or open a replacement (this showed the same AI Mode page in two windows, 8600b12).
 - **Private browsing blocks screenshots** (FLAG_SECURE): a black `screencap` with a live status bar means Foundry is
   in private mode; switch back with the mask button.
+- **Two handlers, one swipe:** over a live page both the row's Compose gesture and `SidewaysSwipeFrame` see a
+  sideways swipe. `FoundryRowDrag` takes one owner per swipe; without that the row moved twice as far or snapped back.
 - **Testing on the emulator:** it is slow, so adb taps and swipes can land on a screen that hasn't appeared yet (a
   swipe in Overview dragged tabs into a new group; a tap may have hit "Close all tabs"). Screenshot before every
   gesture, use swipes of 800 ms, and wait for the keyboard (`dumpsys input_method | grep mInputShown=true`) before
