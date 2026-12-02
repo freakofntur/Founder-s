@@ -66,9 +66,21 @@
     return /(^|\.)(ytimg\.com|ggpht\.com|fbcdn\.net|twimg\.com)$/.test(url.hostname) || url.pathname === "/";
   }
 
+  /** Page parts that are never part of the answer: Google's own header, menus, footer and forms. */
+  const NOT_ANSWER = 'header, nav, footer, form, [role="navigation"], [role="banner"], [role="contentinfo"]';
+
+  /** Whether [anchor] sits in the answer: after the question bubble and outside Google's own page parts. */
+  function inAnswer(anchor, bubble) {
+    if (anchor.closest(NOT_ANSWER)) {
+      return false;
+    }
+    return !bubble || !!(bubble.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
   /**
    * AI Mode keeps each citation's sources as escaped JSON in an HTML comment next to its chip
-   * (`<!--TgQPHd|||[[...]]-->`), in the order the answer cites them. Real links come second, in case that changes.
+   * (`<!--TgQPHd|||[[...]]-->`), in the order the answer cites them ("citation"). Only if there are none (Google
+   * changed the format) do plain links count ("link"), and only those inside the answer.
    */
   function addressesInOrder() {
     const found = [];
@@ -81,12 +93,18 @@
       const text = data.replace(/&quot;/g, '"').replace(/&amp;/g, "&");
       for (const match of text.matchAll(/"(https?:[^"]+)"/g)) {
         try {
-          found.push({ href: JSON.parse('"' + match[1] + '"'), title: "" });
+          found.push({ href: JSON.parse('"' + match[1] + '"'), title: "", via: "citation" });
         } catch (e) {}
       }
     }
+    if (found.length > 0) {
+      return found;
+    }
+    const bubble = questionBubble();
     for (const anchor of document.querySelectorAll("a[href]")) {
-      found.push({ href: anchor.getAttribute("href"), title: titleOf(anchor) });
+      if (inAnswer(anchor, bubble)) {
+        found.push({ href: anchor.getAttribute("href"), title: titleOf(anchor), via: "link" });
+      }
     }
     return found;
   }
@@ -107,7 +125,7 @@
   function collect() {
     const seen = new Set();
     const sources = [];
-    for (const { href: raw, title } of addressesInOrder()) {
+    for (const { href: raw, title, via } of addressesInOrder()) {
       const href = unwrap(raw);
       if (!href || !/^https?:/.test(href)) {
         continue;
@@ -123,7 +141,7 @@
         continue;
       }
       seen.add(key);
-      sources.push({ url: key, title, kind: kindOf(url) });
+      sources.push({ url: key, title, kind: kindOf(url), via });
     }
     return sources;
   }

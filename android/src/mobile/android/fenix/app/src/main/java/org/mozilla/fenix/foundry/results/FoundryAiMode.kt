@@ -122,6 +122,7 @@ object FoundryAiMode {
         val json = message as? JSONObject ?: return null
         if (json.optString("type") != "aimode-sources") return null
         val list = json.optJSONArray("sources") ?: return null
+        val via = (0 until list.length()).mapNotNull { list.optJSONObject(it)?.optString("via") }.groupingBy { it }.eachCount()
         return (0 until list.length()).mapNotNull { i ->
             val item = list.optJSONObject(i) ?: return@mapNotNull null
             val url = item.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
@@ -132,6 +133,6 @@ object FoundryAiMode {
                     else -> FoundrySource.Kind.PAGE
                 }
             FoundrySource(url = url, title = item.optString("title"), kind = kind)
-        }.also { Log.i(LOG_TAG, "AI Mode cited ${it.size}: ${it.joinToString { s -> "${s.kind} ${s.url}" }}") }
+        }.also { Log.i(LOG_TAG, "AI Mode cited ${it.size} $via: ${it.joinToString { s -> "${s.kind} ${s.url}" }}") }
     }
 }
