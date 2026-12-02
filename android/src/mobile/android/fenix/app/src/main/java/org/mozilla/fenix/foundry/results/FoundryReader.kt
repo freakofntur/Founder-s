@@ -7,6 +7,7 @@ package org.mozilla.fenix.foundry.results
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.MainThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ import org.mozilla.fenix.ext.components
 object FoundryReader {
     /** The port name `reader.js` connects to. */
     private const val APP_NAME = "foundryReader"
+    private const val LOG_TAG = "FoundryReader"
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -60,6 +62,16 @@ object FoundryReader {
 
                         override fun onPortDisconnected(port: Port) {
                             main.post { if (ports[tabId] === port) ports.remove(tabId) }
+                        }
+
+                        override fun onPortMessage(message: Any, port: Port) {
+                            val json = message as? JSONObject ?: return
+                            if (json.optString("type") == "reader-result") {
+                                Log.i(
+                                    LOG_TAG,
+                                    "${json.optString("reason")} in ${json.optLong("ms")} ms: ${json.optString("url")}",
+                                )
+                            }
                         }
                     },
                 )

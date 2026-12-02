@@ -21,22 +21,49 @@
   }
 
   const APP = "foundryReader";
-  const MAX_TRIES = 4;
+  /** Tries to reach the app, waiting a little longer each time (about 45 s in all) in case it is still getting ready. */
+  const MAX_TRIES = 9;
 
   let article; // undefined: not read yet; null: not an article
   let cover = null;
   let savedOverflow = "";
   let tries = 0;
 
+  let port = null;
+  let wanted = false;
+
+  /**
+   * This script runs as the page starts loading, so it reaches the app early (on a slow phone a heavy page can take
+   * a long time to finish); Readability arrives with the page's content (document_end), so wait for both.
+   */
+  function whenReady(action) {
+    if (document.readyState !== "loading" && typeof Readability !== "undefined" && document.body) {
+      action();
+    } else {
+      setTimeout(() => whenReady(action), 250);
+    }
+  }
+
   function read() {
     if (article === undefined) {
+      const startedAt = Date.now();
+      let reason = "ok";
       try {
-        article = isProbablyReaderable(document)
-          ? new Readability(document.cloneNode(true)).parse()
-          : null;
+        if (isProbablyReaderable(document)) {
+          article = new Readability(document.cloneNode(true)).parse();
+          if (!article) {
+            reason = "Readability found no article";
+          }
+        } else {
+          article = null;
+          reason = "not an article (isProbablyReaderable)";
+        }
       } catch (e) {
         article = null;
+        reason = "error: " + e;
       }
+      // Tell the app, so the result shows in logcat (tag FoundryReader).
+      port?.postMessage({ type: "reader-result", reason, ms: Date.now() - startedAt, url: location.href });
     }
     return article;
   }
@@ -111,7 +138,6 @@
 
   // The app may register for this tab a moment after the page loaded: try again a few times, then stay quiet.
   function connect() {
-    let port;
     try {
       port = browser.runtime.connectNative(APP);
     } catch (e) {
@@ -120,8 +146,9 @@
     let heard = false;
     port.onMessage.addListener(message => {
       heard = true;
-      if (message.reader) {
-        show();
+      wanted = !!message.reader;
+      if (wanted) {
+        whenReady(() => wanted && show());
       } else {
         hide();
       }
