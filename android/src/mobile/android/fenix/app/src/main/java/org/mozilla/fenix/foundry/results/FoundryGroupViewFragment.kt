@@ -772,7 +772,16 @@ private fun WindowCard(
                     window == null && noSources -> Placeholder(window = null, text = NO_SOURCES_TEXT, maxLines = 8)
                     window == null -> Placeholder(window = null, text = "Reading Google's AI answer…")
                     window.isAskWindow && window.tabId == null -> AskCard(window = window, query = query, onAsk = onAsk)
-                    else -> page(window)
+                    else -> {
+                        page(window)
+                        val tabId = window.tabId
+                        if (window.isAskWindow && tabId != null && needsSignIn(rememberTabUrl(tabId))) {
+                            val context = LocalContext.current
+                            // Stop a logged-out AI going round its sign-in pages in the background.
+                            LaunchedEffect(tabId) { context.components.useCases.sessionUseCases.stopLoading(tabId) }
+                            SignInCard(window = window, onSignIn = { onOpen(tabId) })
+                        }
+                    }
                 }
             }
         }
@@ -999,6 +1008,60 @@ private fun Badge(window: FoundryWindow?, size: Dp) {
             Text(text = glyph, color = foreground, maxLines = 1, fontSize = (size.value * 0.42f).sp)
         }
     }
+}
+
+/**
+ * Whether an AI window landed on its sign-in page (a logged-out AI redirects there; in a small window it looked like a
+ * broken page, or went round login → new chat → logout for ever). Claude keeps the question in its sign-in address
+ * and asks it once you are in.
+ */
+private fun needsSignIn(url: String?): Boolean {
+    val uri = Uri.parse(url ?: return false)
+    val host = uri.host.orEmpty()
+    val path = uri.path.orEmpty()
+    val claudeAuth = listOf("/login", "/logout", "/magic-link").any { path.startsWith(it) }
+    return (host == "claude.ai" && claudeAuth) ||
+        host == "auth.openai.com" ||
+        (host == "chatgpt.com" && path.startsWith("/auth"))
+}
+
+/** Covers an AI window that needs you to sign in: says so, and opens the sign-in page full screen. */
+@Composable
+private fun SignInCard(window: FoundryWindow, onSignIn: () -> Unit) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(16.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Badge(window = window, size = 56.dp)
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Sign in to ${window.title} to ask it here. Your question is kept: once you are in, " +
+                "${window.title} answers it, and Back brings you here.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(onClick = onSignIn) { Text(text = "Sign in to ${window.title}") }
+    }
+}
+
+/** The address of a tab's page, kept up to date. */
+@Composable
+private fun rememberTabUrl(tabId: String): String? {
+    val context = LocalContext.current
+    val url by produceState<String?>(initialValue = null, tabId) {
+        context.components.core.store
+            .flow()
+            .map { it.findTab(tabId)?.content?.url }
+            .distinctUntilChanged()
+            .collect { value = it }
+    }
+    return url
 }
 
 /** The site icon of a window's tab once the page has given one, so plain tabs show their site, not a letter. */
