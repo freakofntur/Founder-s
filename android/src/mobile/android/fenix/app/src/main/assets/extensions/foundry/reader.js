@@ -44,28 +44,50 @@
     }
   }
 
+  /** How many times a page is looked at before it counts as not an article: content often arrives after the HTML. */
+  const MAX_READS = 3;
+  let reads = 0;
+
   function read() {
-    if (article === undefined) {
-      const startedAt = Date.now();
-      let reason = "ok";
-      try {
-        if (isProbablyReaderable(document)) {
-          article = new Readability(document.cloneNode(true)).parse();
-          if (!article) {
-            reason = "Readability found no article";
-          }
-        } else {
-          article = null;
-          reason = "not an article (isProbablyReaderable)";
-        }
-      } catch (e) {
-        article = null;
-        reason = "error: " + e;
-      }
-      // Tell the app, so the result shows in logcat (tag FoundryReader).
-      port?.postMessage({ type: "reader-result", reason, ms: Date.now() - startedAt, url: location.href });
+    if (article !== undefined) {
+      return article;
     }
-    return article;
+    reads++;
+    const startedAt = Date.now();
+    let found = null;
+    let reason = "ok";
+    try {
+      if (isProbablyReaderable(document)) {
+        found = new Readability(document.cloneNode(true)).parse();
+        if (!found) {
+          reason = "Readability found no article";
+        }
+      } else {
+        reason = "not an article (isProbablyReaderable)";
+      }
+    } catch (e) {
+      reason = "error: " + e;
+    }
+    const final = found || reads >= MAX_READS;
+    // Tell the app, so the result shows in logcat (tag FoundryReader).
+    port?.postMessage({
+      type: "reader-result",
+      reason: final ? reason : reason + ", trying again (" + reads + "/" + MAX_READS + ")",
+      ms: Date.now() - startedAt,
+      url: location.href,
+    });
+    if (final) {
+      article = found;
+    } else {
+      // Look again once the page has fully loaded, and once more a little after that.
+      const again = () => wanted && show();
+      if (document.readyState !== "complete") {
+        window.addEventListener("load", () => setTimeout(again, 500), { once: true });
+      } else {
+        setTimeout(again, 2000);
+      }
+    }
+    return found;
   }
 
   function show() {
