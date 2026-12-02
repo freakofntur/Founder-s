@@ -32,19 +32,35 @@ class FoundryRowDrag(
     private var start = 0
     private var settling: Job? = null
 
-    /** A sideways drag started; it stops any fling or settling still running. */
-    fun begin() {
+    /**
+     * Who is moving the row now. Over a live page, both the row's Compose gesture and the page's [SidewaysSwipeFrame]
+     * see the same swipe; only the first to claim it moves the row, or the row moved twice as far, or stopped half
+     * way when the other one gave up (QA, 2026-12-02).
+     */
+    private var owner: Any? = null
+
+    /**
+     * A sideways drag started; it stops any fling or settling still running.
+     *
+     * @return Whether [who] now moves the row (false if another handler already does).
+     */
+    fun begin(who: Any): Boolean {
+        if (owner != null && owner !== who) return false
+        owner = who
         settling?.cancel()
         start = state.currentPage
+        return true
     }
 
     /** The finger moved [dx] pixels sideways. */
-    fun drag(dx: Float) {
-        state.dispatchRawDelta(-dx)
+    fun drag(who: Any, dx: Float) {
+        if (owner === who) state.dispatchRawDelta(-dx)
     }
 
     /** The finger lifted, moving sideways at [velocity] pixels per second. */
-    fun end(velocity: Float) {
+    fun end(who: Any, velocity: Float) {
+        if (owner !== who) return
+        owner = null
         val moved = state.currentPage + state.currentPageOffsetFraction - start
         val target =
             when {
@@ -98,11 +114,17 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     val dy = event.y - downY
                     if (abs(dx) > slop && abs(dx) > abs(dy) * FoundryRowDrag.SIDEWAYS_RATIO) {
                         decided = true
+                        if (!drag.begin(this)) {
+                            // The row's own gesture already moves it.
+                            return super.dispatchTouchEvent(event)
+                        }
                         sideways = true
                         val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                         super.dispatchTouchEvent(cancel)
                         cancel.recycle()
-                        drag.begin()
+                        // Count the way the finger has already come: on a busy phone the moves arrive in big batches,
+                        // and the whole swipe could otherwise be lost to the decision.
+                        drag.drag(this, event.x - downX)
                         lastX = event.x
                         return true
                     } else if (abs(dy) > slop) {
@@ -110,7 +132,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     }
                 }
                 if (sideways) {
-                    drag.drag(event.x - lastX)
+                    drag.drag(this, event.x - lastX)
                     lastX = event.x
                     return true
                 }
@@ -121,7 +143,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 if (wasSideways) {
                     tracker?.addMovement(event)
                     tracker?.computeCurrentVelocity(MS_PER_S)
-                    drag.end(tracker?.xVelocity ?: 0f)
+                    drag.end(this, tracker?.xVelocity ?: 0f)
                 }
                 tracker?.recycle()
                 tracker = null

@@ -587,34 +587,42 @@ private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
  */
 private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag): Modifier =
     pointerInput(rowDrag) {
+        val owner = Any()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)
             var total = Offset.Zero
             var sideways = false
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                val delta = change.positionChange()
-                tracker.addPosition(change.uptimeMillis, change.position)
-                if (!sideways) {
-                    total += delta
-                    val ratio = FoundryRowDrag.SIDEWAYS_RATIO
-                    if (abs(total.x) > viewConfiguration.touchSlop && abs(total.x) > abs(total.y) * ratio) {
-                        sideways = true
-                        rowDrag.begin()
-                    } else if (abs(total.y) > viewConfiguration.touchSlop) {
-                        return@awaitEachGesture
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val delta = change.positionChange()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (!sideways) {
+                        total += delta
+                        val ratio = FoundryRowDrag.SIDEWAYS_RATIO
+                        if (abs(total.x) > viewConfiguration.touchSlop && abs(total.x) > abs(total.y) * ratio) {
+                            // A page's frame may already be moving the row: then leave this swipe to it.
+                            if (!rowDrag.begin(owner)) return@awaitEachGesture
+                            sideways = true
+                            // The way already come before the decision counts too (this event's move is added below).
+                            rowDrag.drag(owner, total.x - delta.x)
+                        } else if (abs(total.y) > viewConfiguration.touchSlop) {
+                            return@awaitEachGesture
+                        }
+                    }
+                    if (sideways) {
+                        rowDrag.drag(owner, delta.x)
+                        event.changes.forEach { it.consume() }
                     }
                 }
-                if (sideways) {
-                    rowDrag.drag(delta.x)
-                    event.changes.forEach { it.consume() }
-                }
+            } finally {
+                // Also when the gesture is cut short, so the row is never left claimed.
+                if (sideways) rowDrag.end(owner, tracker.calculateVelocity().x)
             }
-            if (sideways) rowDrag.end(tracker.calculateVelocity().x)
         }
     }
 
