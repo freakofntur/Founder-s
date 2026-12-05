@@ -80,11 +80,8 @@ data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryW
     }
 
     companion object {
-        /**
-         * The window a search group's upper row opens on: U1 and U2 (the cited pages), with U0 (Google's results) one
-         * swipe back.
-         */
-        const val UPPER_OPENING = 1
+        /** The window a search group's upper row opens on: U0 (Google's results) and U1 (owner, 2026-12-05). */
+        const val UPPER_OPENING = 0
 
         /** The lower row opens on L0, Google's AI answer: often good enough as a first read (owner, 2026-12-01). */
         const val LOWER_OPENING = 0
