@@ -168,6 +168,9 @@ class FoundryGroupViewFragment : DialogFragment() {
     /** How far a back swipe has gone (0 to 1); the panel shrinks with it, like Android's predictive back. */
     private var backDrag by mutableFloatStateOf(0f)
 
+    /** The tab whose window shows its long-press menu (Reload, Open, Close), or null. */
+    private var menuFor by mutableStateOf<String?>(null)
+
     /** Set when the panel should close: [Overlay] plays the closing animation, then dismisses. */
     private var closing by mutableStateOf(false)
 
@@ -303,6 +306,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                 show = isShown && pagesAllowed,
                 picture = if (frozen) w.tabId?.let { pictures[it] } else null,
                 liveViews = liveViews,
+                onTap = { tabId -> openPage(tabId) },
+                onLongPress = { tabId -> menuFor = tabId },
             )
         }
     }
@@ -350,6 +355,8 @@ class FoundryGroupViewFragment : DialogFragment() {
         liveViews.keys.toList().forEach { it.release() }
         liveViews.clear()
         requireComponents.useCases.tabsUseCases.selectTab(tabId)
+        // The selection watcher misses it when this tab was already the selected one.
+        FoundryReader.show(tabId, false)
         FoundryResults.pageOpenedFromGroup(tabId, groupId)
         findNavController().navigate(R.id.browserFragment)
     }
@@ -807,6 +814,8 @@ private fun WindowPage(
     show: Boolean,
     picture: ImageBitmap?,
     liveViews: MutableMap<EngineView, String>,
+    onTap: (tabId: String) -> Unit,
+    onLongPress: (tabId: String) -> Unit,
 ) {
     val context = LocalContext.current
     var tabId by remember(window.key) { mutableStateOf<String?>(null) }
@@ -875,7 +884,11 @@ private fun WindowPage(
                 liveView = view
                 SidewaysSwipeFrame(viewContext, rowDrag).apply { addView(view.asView()) }
             },
-            update = { frame -> frame.rowDrag = rowDrag },
+            update = { frame ->
+                frame.rowDrag = rowDrag
+                frame.onTap = { onTap(liveId) }
+                frame.onLongPress = { onLongPress(liveId) }
+            },
             onRelease = { frame ->
                 (frame.getChildAt(0) as? EngineView)?.let {
                     liveViews -= it

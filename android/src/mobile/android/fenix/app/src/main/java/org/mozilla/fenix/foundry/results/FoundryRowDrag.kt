@@ -96,37 +96,71 @@ class FoundryRowDrag(
 
 /**
  * Holds a window's live page. Touches on a page view go straight to it, so Compose never sees them; this frame
- * watches them first and, once a drag is clearly sideways, cancels the page's touch and moves the row instead. The
- * page only ever gets up and down scrolling and taps (owner's rule).
+ * watches them first:
+ * - once a drag is clearly sideways, it cancels the page's touch and moves the row instead;
+ * - a tap never reaches the page (no links or buttons in the Group view, owner 2026-12-05): it calls [onTap], which
+ *   opens the page;
+ * - a long press calls [onLongPress] instead of the page's own menu.
+ * The page only ever gets up and down scrolling.
  */
 @SuppressLint("ViewConstructor")
 class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : FrameLayout(context) {
+    var onTap: (() -> Unit)? = null
+    var onLongPress: (() -> Unit)? = null
+
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
     private var lastX = 0f
     private var decided = false
     private var sideways = false
+    private var moved = false
+    private var longPressed = false
     private var tracker: VelocityTracker? = null
 
-    @Suppress("ReturnCount")
+    private val longPress =
+        Runnable {
+            if (!moved) {
+                longPressed = true
+                cancelPageTouch()
+                onLongPress?.invoke()
+            }
+        }
+
+    /** Ends the page's own touch without a tap or a long press reaching it. */
+    private fun cancelPageTouch() {
+        val now = android.os.SystemClock.uptimeMillis()
+        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod")
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val drag = rowDrag ?: return super.dispatchTouchEvent(event)
+        val drag = rowDrag
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                drag.down()
+                drag?.down()
                 downX = event.x
                 downY = event.y
                 decided = false
                 sideways = false
+                moved = false
+                longPressed = false
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain().apply { addMovement(event) }
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
+                if (longPressed) return true
                 tracker?.addMovement(event)
-                if (!decided) {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (!moved && (abs(dx) > slop || abs(dy) > slop)) {
+                    moved = true
+                    removeCallbacks(longPress)
+                }
+                if (!decided && drag != null) {
                     if (abs(dx) > slop && abs(dx) > abs(dy) * FoundryRowDrag.SIDEWAYS_RATIO) {
                         decided = true
                         if (!drag.begin(this)) {
@@ -139,7 +173,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                         cancel.recycle()
                         // Count the way the finger has already come: on a busy phone the moves arrive in big batches,
                         // and the whole swipe could otherwise be lost to the decision.
-                        drag.drag(this, event.x - downX)
+                        drag.drag(this, dx)
                         lastX = event.x
                         return true
                     } else if (abs(dy) > slop) {
@@ -147,22 +181,30 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     }
                 }
                 if (sideways) {
-                    drag.drag(this, event.x - lastX)
+                    drag?.drag(this, event.x - lastX)
                     lastX = event.x
                     return true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
                 val wasSideways = sideways
                 sideways = false
                 if (wasSideways) {
                     tracker?.addMovement(event)
                     tracker?.computeCurrentVelocity(MS_PER_S)
-                    drag.end(this, tracker?.xVelocity ?: 0f)
+                    drag?.end(this, tracker?.xVelocity ?: 0f)
                 }
                 tracker?.recycle()
                 tracker = null
-                if (wasSideways) return true
+                if (wasSideways || longPressed) return true
+                // On a busy phone the moves can arrive only with the lift, so also check where the finger lifted.
+                val liftedAway = abs(event.x - downX) > slop || abs(event.y - downY) > slop
+                if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !liftedAway) {
+                    cancelPageTouch()
+                    onTap?.invoke()
+                    return true
+                }
             }
         }
         return super.dispatchTouchEvent(event)
