@@ -456,7 +456,13 @@ private fun GroupView(
                     ) { i ->
                         window("L$i", rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
-                    RowDots(count = rows.lower.size, shown = lowerShown)
+                    RowDots(
+                        count = rows.lower.size,
+                        shown = lowerShown,
+                        // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
+                        tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
+                        tint = CLAUDE_ORANGE,
+                    )
                 }
             }
         }
@@ -480,16 +486,17 @@ private fun GroupView(
  * Placed under the row (owner, 2026-12-01).
  */
 @Composable
-private fun RowDots(count: Int, shown: Set<Int>) {
-    val lit = MaterialTheme.colorScheme.onSurface
-    val dim = lit.copy(alpha = DIM_DOT_ALPHA)
+private fun RowDots(count: Int, shown: Set<Int>, tinted: Int = -1, tint: Color = Color.Unspecified) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier.fillMaxWidth().height(DOT_SIZE).offset(y = -GAP / 2),
         horizontalArrangement = Arrangement.spacedBy(DOT_SIZE, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(count) { i ->
-            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(if (i in shown) lit else dim))
+            val lit = if (i == tinted) tint else onSurface
+            val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
+            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
         }
     }
 }
