@@ -14,9 +14,12 @@
   if (window.top !== window || !/^https?:$/.test(location.protocol)) {
     return;
   }
-  // AI answers, search results and video sites stay as they are.
+  // Google's AI answer (AI Mode, udm=50) gets its own reading view: just the answer, without Google's header, tabs
+  // and question bubble (owner, 2026-12-05). Other AI answers, search results and video sites stay as they are.
+  const params = new URLSearchParams(location.search);
+  const AI_MODE = /(^|\.)google\.[a-z.]+$/.test(location.hostname) && params.get("udm") === "50";
   const SKIP = /(^|\.)(google\.[a-z.]+|claude\.ai|chatgpt\.com|openai\.com|youtube\.com|youtu\.be|vimeo\.com)$/;
-  if (SKIP.test(location.hostname) || location.pathname === "/") {
+  if (!AI_MODE && (SKIP.test(location.hostname) || location.pathname === "/")) {
     return;
   }
 
@@ -31,6 +34,8 @@
 
   let port = null;
   let wanted = false;
+  let refresh = null;
+  const AI_REFRESH_MS = 2000;
 
   /**
    * This script runs as the page starts loading, so it reaches the app early (on a slow phone a heavy page can take
@@ -48,7 +53,90 @@
   const MAX_READS = 3;
   let reads = 0;
 
+  /** The question bubble of the AI answer: the last text on the page that is exactly the query. */
+  function questionElement(query) {
+    const wanted = query.trim().toLowerCase();
+    let last = null;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.data.trim().toLowerCase() === wanted) {
+        last = node.parentElement;
+      }
+    }
+    return last;
+  }
+
+  /**
+   * Google's AI answer as an article: the part of the conversation that holds the question, without the question,
+   * buttons, icons and the "Ask anything" box. Null until the answer has some text.
+   */
+  function aiAnswer() {
+    const query = params.get("q") || "";
+    const question = query && questionElement(query);
+    if (!question) {
+      return null;
+    }
+    let turn = question.parentElement;
+    const enough = question.textContent.length + 120;
+    while (turn && turn !== document.body && turn.innerText.length < enough) {
+      turn = turn.parentElement;
+    }
+    if (!turn || turn === document.body) {
+      return null;
+    }
+    const copy = turn.cloneNode(true);
+    copy
+      .querySelectorAll('button, [role="button"], svg, form, input, textarea, script, style, noscript')
+      .forEach(node => node.remove());
+    for (const node of copy.querySelectorAll("*")) {
+      if (node.children.length === 0 && node.textContent.trim().toLowerCase() === query.trim().toLowerCase()) {
+        node.remove();
+      }
+    }
+    sourcesToEnd(copy);
+    return { title: query, siteName: "Google AI answer", content: copy.innerHTML };
+  }
+
+  /** A short block that is mostly a link or a picture: a source card, chip or thumbnail, not part of the answer. */
+  function isCard(el) {
+    if (el.matches("p, li, h1, h2, h3, h4, h5, h6, table, blockquote")) {
+      return false;
+    }
+    return el.textContent.trim().length <= 160 && (el.matches("a[href], img") || !!el.querySelector("a[href], img"));
+  }
+
+  /**
+   * Moves the answer's source cards, link chips and image strips after the answer text, under "Sources", so the view
+   * starts with the answer (owner, 2026-12-06).
+   */
+  function sourcesToEnd(copy) {
+    const blocks = [];
+    for (const el of copy.querySelectorAll("*")) {
+      if (blocks.some(block => block.contains(el))) {
+        continue;
+      }
+      const kids = [...el.children];
+      const strip = kids.length >= 2 && kids.every(isCard);
+      const lone = el.matches("a[href]") && !el.closest("p, li") && isCard(el);
+      if (strip || lone) {
+        blocks.push(el);
+      }
+    }
+    if (blocks.length === 0) {
+      return;
+    }
+    const tail = document.createElement("div");
+    const heading = document.createElement("h2");
+    heading.textContent = "Sources";
+    tail.append(heading, ...blocks);
+    copy.append(tail);
+  }
+
   function read() {
+    if (AI_MODE) {
+      // The answer streams in, so it is read afresh each time.
+      return aiAnswer();
+    }
     if (article !== undefined) {
       return article;
     }
@@ -91,7 +179,14 @@
   }
 
   function show() {
-    if (cover || !read()) {
+    if (cover) {
+      return;
+    }
+    if (!read()) {
+      if (AI_MODE) {
+        // The answer hasn't arrived yet: look again shortly.
+        setTimeout(() => wanted && show(), AI_REFRESH_MS);
+      }
       return;
     }
     cover = document.createElement("foundry-reader");
@@ -123,14 +218,27 @@
     const page = document.createElement("div");
     page.className = "page";
     const title = document.createElement("h1");
-    title.textContent = article.title || document.title;
     const site = document.createElement("div");
     site.className = "site";
-    site.textContent = article.siteName || location.hostname.replace(/^www\./, "");
     const body = document.createElement("div");
-    body.innerHTML = article.content;
+    const found = AI_MODE ? read() : article;
+    body.innerHTML = found.content;
     tidy(body);
+    title.textContent = found.title || document.title;
+    site.textContent = found.siteName || location.hostname.replace(/^www\./, "");
     page.append(title, site, body);
+    if (AI_MODE) {
+      // Follow the answer while it streams in.
+      let shown = body.innerHTML.length;
+      refresh = setInterval(() => {
+        const now = aiAnswer();
+        if (now && now.content.length !== shown) {
+          shown = now.content.length;
+          body.innerHTML = now.content;
+          tidy(body);
+        }
+      }, AI_REFRESH_MS);
+    }
     root.append(style, page);
     savedOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
@@ -174,6 +282,8 @@
     }
     window.visualViewport?.removeEventListener("resize", place);
     window.visualViewport?.removeEventListener("scroll", place);
+    clearInterval(refresh);
+    refresh = null;
     cover.remove();
     cover = null;
     document.documentElement.style.overflow = savedOverflow;

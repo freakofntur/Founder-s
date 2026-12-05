@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -121,6 +122,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import mozilla.components.browser.state.action.ContentAction
 import mozilla.components.browser.state.action.EngineAction
 import mozilla.components.browser.state.selector.findTab
@@ -457,7 +459,7 @@ private fun GroupView(
                 ) { i ->
                     window(rows.upper[i], i in upperShown, Modifier.fillMaxSize())
                 }
-                RowDots(count = rows.upper.size, shown = upperShown)
+                RowDots(state = upper, count = rows.upper.size, shown = upperShown)
                 if (rows.lower.isNotEmpty()) {
                     val lowerShown by mostlyVisible(lower)
                     WindowRow(
@@ -468,6 +470,7 @@ private fun GroupView(
                         window(rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
                     RowDots(
+                        state = lower,
                         count = rows.lower.size,
                         shown = lowerShown,
                         // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
@@ -494,14 +497,43 @@ private fun GroupView(
 
 /**
  * One small dot per window in a row, like the home screen's page dots; the dots of the windows on screen are lit.
- * Placed under the row (owner, 2026-12-01).
+ * Placed under the row (owner, 2026-12-01). Tapping a dot jumps the row to that window, and sliding a finger along the
+ * dots scrubs through the row (owner, 2026-12-06). The touch strip is taller than the dots so they are easy to hit.
  */
 @Composable
-private fun RowDots(count: Int, shown: Set<Int>, tinted: Int = -1, tint: Color = Color.Unspecified) {
+private fun RowDots(
+    state: PagerState,
+    count: Int,
+    shown: Set<Int>,
+    tinted: Int = -1,
+    tint: Color = Color.Unspecified,
+) {
     val onSurface = MaterialTheme.colorScheme.onSurface
+    val scope = rememberCoroutineScope()
+    val slot = with(LocalDensity.current) { (DOT_SIZE + DOT_GAP).toPx() }
+    val gap = with(LocalDensity.current) { DOT_GAP.toPx() }
+    /** The window whose dot is under [x] (the nearest end one past either end of the dots). */
+    fun indexAt(x: Float, width: Int): Int {
+        val start = (width - (count * slot - gap)) / 2
+        return ((x - start) / slot).toInt().coerceIn(0, count - 1)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().height(DOT_SIZE).offset(y = -GAP / 2),
-        horizontalArrangement = Arrangement.spacedBy(DOT_SIZE, Alignment.CenterHorizontally),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(DOT_TOUCH_HEIGHT)
+                .offset(y = -GAP / 2)
+                .pointerInput(count, state) {
+                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
+                }
+                .pointerInput(count, state) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val i = indexAt(change.position.x, size.width)
+                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                    }
+                },
+        horizontalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         repeat(count) { i ->
@@ -511,6 +543,12 @@ private fun RowDots(count: Int, shown: Set<Int>, tinted: Int = -1, tint: Color =
         }
     }
 }
+
+/** Space between dots: wide enough to land a finger on one. */
+private val DOT_GAP = 10.dp
+
+/** Height of the strip that takes taps and slides on the dots. */
+private val DOT_TOUCH_HEIGHT = 20.dp
 
 private val DOT_SIZE = 6.dp
 
@@ -859,7 +897,8 @@ private fun WindowPage(
         return
     }
     val liveId = id ?: return
-    if (window.wantsReader) {
+    // Plain pages read as articles; L0 shows just Google's answer (owner, 2026-12-05).
+    if (window.wantsReader || window.role == FoundryWindow.Role.AI_MODE) {
         LaunchedEffect(current, liveId) { FoundryReader.attach(context, current, liveId) }
     }
     if (window.role == FoundryWindow.Role.AI_MODE) {
