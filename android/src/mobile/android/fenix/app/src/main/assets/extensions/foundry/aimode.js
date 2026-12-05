@@ -51,7 +51,9 @@
       host === "youtu.be" ||
       host === "vimeo.com" ||
       (host === "tiktok.com" && path.includes("/video/")) ||
-      (host === "instagram.com" && path.startsWith("/reel"))
+      // Instagram posts and reels are pictures or clips: media for U1, not pages (owner, 2026-12-06).
+      (host === "instagram.com" && /^\/(p|reels?|tv)\//.test(path)) ||
+      (host === "facebook.com" && /^\/(reel|watch|[^/]+\/videos)\b/.test(path))
     ) {
       return "video";
     }

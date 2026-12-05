@@ -146,14 +146,12 @@ data class FoundrySearchGroup(
                 .shownOnce()
         }
 
-        val sources = kept.filter { it.role == FoundryWindow.Role.SOURCE }
-        val hasMedia = sources.any { it.kind != FoundrySource.Kind.PAGE }
-        val pages = sources.filter { it.kind == FoundrySource.Kind.PAGE }
-        // The images and videos are one window, U1, that opens into their own view (owner, 2026-12-06): as single
-        // windows in the lower row they looked good but didn't help.
-        val mediaSlot = if (hasMedia) listOf(MEDIA_WINDOW) else emptyList()
-        // No sources (yet): an empty U1 says so, instead of leaving a blank space beside Google's results.
-        val sourceSlot: List<FoundryWindow?> = if (sources.isEmpty()) listOf(null) else mediaSlot + pages
+        val pages = kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }
+        // U1 is always the search's images and videos, as one window that opens into their own view (owner,
+        // 2026-12-06): as single windows in the lower row they looked good but didn't help. When the answer cites
+        // none, Google's own Images and Videos results stand in (see [mediaRows]).
+        // No cited pages: the window after U1 says so, instead of leaving a blank space.
+        val sourceSlot: List<FoundryWindow?> = listOf(MEDIA_WINDOW) + pages.ifEmpty { listOf(null) }
         return FoundryRows(
             upper = google + sourceSlot + addedPages,
             lower = ai + asks + addedMedia,
@@ -169,21 +167,34 @@ data class FoundrySearchGroup(
             windows.filter {
                 it.role == FoundryWindow.Role.SOURCE &&
                     it.kind != FoundrySource.Kind.PAGE &&
+                    !it.key.startsWith(FALLBACK) &&
                     (live == null || it.tabId == null || live.holds(it.tabId))
             }
-        val images = media.filter { it.kind == FoundrySource.Kind.IMAGE }
-        val videos = media.filter { it.kind == FoundrySource.Kind.VIDEO }
-        return if (images.isEmpty()) FoundryRows(upper = videos, lower = emptyList()) else FoundryRows(images, videos)
+        // The answer's own images and videos come first ("always prioritise the AI results"); a row the answer left
+        // empty gets Google's own Images or Videos results, so U1 always has both (owner, 2026-12-06).
+        val images = media.filter { it.kind == FoundrySource.Kind.IMAGE }.ifEmpty { listOf(fallback(IMAGES)) }
+        val videos = media.filter { it.kind == FoundrySource.Kind.VIDEO }.ifEmpty { listOf(fallback(VIDEOS)) }
+        return FoundryRows(images, videos)
+    }
+
+    /** Google's own Images (udm=2) or Videos (udm=7) results for this search, as kept once first shown. */
+    private fun fallback(which: String): FoundryWindow {
+        val key = FALLBACK + which
+        windows.firstOrNull { it.key == key }?.let { return it }
+        val images = which == IMAGES
+        return FoundryWindow(
+            key = key,
+            role = FoundryWindow.Role.SOURCE,
+            url = "https://www.google.com/search?udm=${if (images) 2 else 7}&q=${Uri.encode(query)}",
+            title = if (images) "Google Images" else "Google Videos",
+            kind = if (images) FoundrySource.Kind.IMAGE else FoundrySource.Kind.VIDEO,
+        )
     }
 
     /** The first image and the first video, shown stacked in U1 while it is closed. */
     fun mediaPreview(live: FoundryGroupTabs? = null): Pair<FoundryWindow?, FoundryWindow?> {
         val rows = mediaRows(live)
-        return if (rows.lower.isEmpty()) {
-            rows.upper.getOrNull(0) to rows.upper.getOrNull(1)
-        } else {
-            rows.upper.first() to rows.lower.first()
-        }
+        return rows.upper.first() to rows.lower.first()
     }
 
     private fun isGoogleSearch(url: String): Boolean {
@@ -193,10 +204,15 @@ data class FoundrySearchGroup(
 
     /** Whether the answer was read and cited nothing, so the view should open on Google's own windows instead. */
     val hasNoSources: Boolean
-        get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE }
+        get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE && !it.key.startsWith(FALLBACK) }
 }
 
-/** U1 of a search with images or videos: not a tab, a door to their own view. */
+/** Key prefix of U1's stand-in windows: Google's own Images and Videos results. */
+private const val FALLBACK = "fallback:"
+private const val IMAGES = "images"
+private const val VIDEOS = "videos"
+
+/** U1 of a search: not a tab, a door to the search's images and videos. */
 val MEDIA_WINDOW = FoundryWindow(key = "media", role = FoundryWindow.Role.MEDIA, url = "", title = "Images and videos")
 
 private val GOOGLE_HOST = Regex("""(www\.)?google\.[a-z.]+""")
@@ -456,7 +472,12 @@ object FoundrySearchGroups {
                 title = window.title,
             )
         val group = update(context, groupId) { g ->
-            g.copy(windows = g.windows.map { if (it.key == window.key) it.copy(tabId = tabId) else it })
+            // A window the group doesn't hold yet (U1's fallback Google Images/Videos) is kept from its first tab on.
+            if (g.windows.none { it.key == window.key }) {
+                g.copy(windows = g.windows + window.copy(tabId = tabId))
+            } else {
+                g.copy(windows = g.windows.map { if (it.key == window.key) it.copy(tabId = tabId) else it })
+            }
         } ?: return tabId
         val repository = components.core.tabGroupRepository
         val isFirstTab = group.windows.count { it.tabId != null } == 1
