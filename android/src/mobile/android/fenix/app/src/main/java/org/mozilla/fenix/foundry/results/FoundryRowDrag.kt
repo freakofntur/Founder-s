@@ -32,6 +32,9 @@ class FoundryRowDrag(
     private var start = 0
     private var settling: Job? = null
 
+    /** Where the row is settling to, so a swipe that starts before it gets there counts from there. */
+    private var settlingTo = 0
+
     /**
      * Who is moving the row now. Over a live page, both the row's Compose gesture and the page's [SidewaysSwipeFrame]
      * see the same swipe; only the first to claim it moves the row, or the row moved twice as far, or stopped half
@@ -47,9 +50,19 @@ class FoundryRowDrag(
     fun begin(who: Any): Boolean {
         if (owner != null && owner !== who) return false
         owner = who
+        // A quick second swipe used to count from the page half way through the first one's settling, and could
+        // skip a window.
+        start = if (settling?.isActive == true) settlingTo else state.currentPage
         settling?.cancel()
-        start = state.currentPage
         return true
+    }
+
+    /**
+     * A finger went down on the row. A swipe whose end never arrived (its page view was replaced mid-swipe, on a busy
+     * phone) left the row claimed, and the next swipes were ignored; a new touch frees it.
+     */
+    fun down() {
+        owner = null
     }
 
     /** The finger moved [dx] pixels sideways. */
@@ -68,7 +81,8 @@ class FoundryRowDrag(
                 velocity > flingPxPerS || moved < -TURN_THRESHOLD -> start - 1
                 else -> start
             }
-        settling = scope.launch { state.animateScrollToPage(target.coerceIn(0, state.pageCount - 1)) }
+        settlingTo = target.coerceIn(0, state.pageCount - 1)
+        settling = scope.launch { state.animateScrollToPage(settlingTo) }
     }
 
     companion object {
@@ -100,6 +114,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
         val drag = rowDrag ?: return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                drag.down()
                 downX = event.x
                 downY = event.y
                 decided = false

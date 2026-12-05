@@ -590,6 +590,7 @@ private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag): Modifier =
         val owner = Any()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            rowDrag.down()
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)
             var total = Offset.Zero
@@ -1100,7 +1101,12 @@ private fun label(window: FoundryWindow): String =
         FoundryWindow.Role.AI_MODE -> "Google AI answer"
         FoundryWindow.Role.GOOGLE -> "Google results"
         FoundryWindow.Role.CLAUDE, FoundryWindow.Role.CHATGPT -> window.title
-        FoundryWindow.Role.SOURCE -> host(window.url)
+        FoundryWindow.Role.SOURCE ->
+            when (window.kind) {
+                FoundrySource.Kind.VIDEO -> "Video · ${host(window.url)}"
+                FoundrySource.Kind.IMAGE -> "Image · ${host(window.url)}"
+                FoundrySource.Kind.PAGE -> host(window.url)
+            }
         FoundryWindow.Role.TAB -> window.title.ifBlank { host(window.url) }
     }
 
