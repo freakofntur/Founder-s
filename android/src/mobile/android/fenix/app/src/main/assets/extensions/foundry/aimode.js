@@ -82,26 +82,39 @@
     return !bubble || !!(bubble.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
+  /** The addresses in one of AI Mode's data comments, in order. */
+  function addressesIn(data, via, into) {
+    const text = data.replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    for (const match of text.matchAll(/"(https?:[^"]+)"/g)) {
+      try {
+        into.push({ href: JSON.parse('"' + match[1] + '"'), title: "", via });
+      } catch (e) {}
+    }
+  }
+
   /**
-   * AI Mode keeps each citation's sources as escaped JSON in an HTML comment next to its chip
-   * (`<!--TgQPHd|||[[...]]-->`), in the order the answer cites them ("citation"). Only if there are none (Google
-   * changed the format) do plain links count ("link"), and only those inside the answer.
+   * AI Mode keeps its sources as escaped JSON in HTML comments. Each citation chip has one next to it
+   * (`<!--TgQPHd|||…-->`), in the order the answer cites them ("citation"). The source list at the end of the answer
+   * has its own comment with a different marker (`<!--TgQPHd|G2s0G|…-->` on 2026-12-05; "list"), taken after the
+   * citations (owner, 2026-12-05). Duplicates are dropped later. Only if there is no data at all (Google changed
+   * the format) do plain links inside the answer count ("link").
    */
   function addressesInOrder() {
-    const found = [];
+    const citations = [];
+    const list = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const data = node.data;
-      if (!data.includes("|||") || !data.includes("http")) {
+      if (!data.includes("http")) {
         continue;
       }
-      const text = data.replace(/&quot;/g, '"').replace(/&amp;/g, "&");
-      for (const match of text.matchAll(/"(https?:[^"]+)"/g)) {
-        try {
-          found.push({ href: JSON.parse('"' + match[1] + '"'), title: "", via: "citation" });
-        } catch (e) {}
+      if (data.includes("|||")) {
+        addressesIn(data, "citation", citations);
+      } else if (data.startsWith("TgQPHd")) {
+        addressesIn(data, "list", list);
       }
     }
+    const found = citations.concat(list);
     if (found.length > 0) {
       return found;
     }

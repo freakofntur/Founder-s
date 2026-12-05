@@ -203,7 +203,7 @@ object FoundrySearchGroups {
     private const val MAX_GROUPS = 50
 
     /** The most cited sources kept per search. */
-    private const val MAX_SOURCES = 10
+    private const val MAX_SOURCES = 16
 
     /** How long to wait for Google's AI answer before showing the group without sources. */
     private const val GIVE_UP_MS = 45_000L
