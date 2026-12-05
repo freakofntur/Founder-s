@@ -622,7 +622,8 @@ object FoundrySearchGroups {
 
     private fun aiModeUrl(query: String) = "https://www.google.com/search?udm=50&q=${enc(query)}"
 
-    private fun googleUrl(query: String) = "https://www.google.com/search?q=${enc(query)}"
+    /** Google's plain "Web" results (udm=14): links only, no AI overview or panels, so it reads well in a window. */
+    private fun googleUrl(query: String) = "https://www.google.com/search?udm=14&q=${enc(query)}"
 
     private fun claudeUrl(query: String) = "https://claude.ai/new?q=${enc(query)}"
 
