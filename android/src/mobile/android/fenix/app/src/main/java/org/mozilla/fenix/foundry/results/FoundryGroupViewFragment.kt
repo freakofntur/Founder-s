@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +57,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -82,6 +85,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -243,9 +247,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 openAtStart = search.hasNoSources,
                                 query = search.query,
                                 onSubmit = ::submit,
-                                window = { slot, window, isShown, modifier ->
+                                window = { window, isShown, modifier ->
                                     Window(
-                                        slot,
                                         window,
                                         isShown,
                                         search.query,
@@ -266,8 +269,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                                     openAtStart = false,
                                     query = "",
                                     onSubmit = ::submit,
-                                    window = { slot, window, isShown, modifier ->
-                                        Window(slot, window, isShown, "", modifier)
+                                    window = { window, isShown, modifier ->
+                                        Window(window, isShown, "", modifier)
                                     },
                                 )
                             }
@@ -279,7 +282,6 @@ class FoundryGroupViewFragment : DialogFragment() {
 
     @Composable
     private fun Window(
-        slot: String,
         window: FoundryWindow?,
         isShown: Boolean,
         query: String,
@@ -291,13 +293,15 @@ class FoundryGroupViewFragment : DialogFragment() {
             SideEffect { if (isShown) shownTabs += tabId else shownTabs -= tabId }
         }
         WindowCard(
-            slot = slot,
             window = window,
             query = query,
             noSources = noSources,
+            menuOpen = tabId != null && menuFor == tabId,
             modifier = modifier,
-            onOpen = { tabId -> openPage(tabId) },
-            onReload = { tabId -> requireComponents.useCases.sessionUseCases.reload(tabId) },
+            onMenu = { open -> menuFor = if (open) tabId else null },
+            onOpen = { id -> openPage(id) },
+            onReload = { id -> requireComponents.useCases.sessionUseCases.reload(id) },
+            onClose = { id -> requireComponents.useCases.tabsUseCases.removeTab(id) },
             onAsk = { w -> FoundrySearchGroups.ensureTab(requireContext(), groupId, w) },
         ) { w ->
             WindowPage(
@@ -418,7 +422,7 @@ private fun GroupView(
     openAtStart: Boolean,
     query: String,
     onSubmit: (String) -> Unit,
-    window: @Composable (slot: String, window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
+    window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
     val context = LocalContext.current
@@ -451,7 +455,7 @@ private fun GroupView(
                     pageSize = PageSize.Fixed(upperWidth),
                     modifier = Modifier.weight(1f),
                 ) { i ->
-                    window("U$i", rows.upper[i], i in upperShown, Modifier.fillMaxSize())
+                    window(rows.upper[i], i in upperShown, Modifier.fillMaxSize())
                 }
                 RowDots(count = rows.upper.size, shown = upperShown)
                 if (rows.lower.isNotEmpty()) {
@@ -461,7 +465,7 @@ private fun GroupView(
                         pageSize = PageSize.Fill,
                         modifier = Modifier.height(lowerHeight),
                     ) { i ->
-                        window("L$i", rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
+                        window(rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
                     RowDots(
                         count = rows.lower.size,
@@ -713,95 +717,107 @@ private val PANEL_TOP_MARGIN = 40.dp
 /** Dims Overview behind the panel. */
 private val SCRIM = Color(0x99000000)
 
-/** A window's frame: its slot name, what it holds and an Open button, around its page (or ask card). */
+/** A window's frame around its page (or ask card): the site's icon in a corner and a long-press menu. */
 @Composable
 private fun WindowCard(
-    slot: String,
     window: FoundryWindow?,
     query: String,
     noSources: Boolean,
+    menuOpen: Boolean,
     modifier: Modifier,
+    onMenu: (open: Boolean) -> Unit,
     onOpen: (tabId: String) -> Unit,
     onReload: (tabId: String) -> Unit,
+    onClose: (tabId: String) -> Unit,
     onAsk: (FoundryWindow) -> Unit,
     page: @Composable (FoundryWindow) -> Unit,
 ) {
+    val tabId = window?.tabId
     Surface(
         modifier = modifier,
         shape = CARD_SHAPE,
         color = MaterialTheme.colorScheme.surfaceBright,
         shadowElevation = 4.dp,
     ) {
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(40.dp).padding(start = 8.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Badge(window = window, size = 24.dp)
-                Spacer(modifier = Modifier.width(6.dp))
-                val what = window?.let(::label) ?: if (noSources) "No sources yet" else "Reading Google's answer…"
-                // The upper row's windows are narrow: the site matters more than the slot name there.
-                Text(
-                    text = if (slot.startsWith("U")) what else "$slot · $what",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val tabId = window?.tabId
-                if (tabId != null) {
-                    // A page that loaded badly (blank, stuck, logged out) can be loaded again without opening it.
-                    Box(
-                        modifier =
+        // No header (owner, 2026-12-05): the page fills the window, with the site's icon small in its corner. Tap
+        // opens the page; a long press gives Open, Reload and Close.
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .then(
+                        if (tabId == null) {
                             Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable(onClickLabel = "Reload") { onReload(tabId) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(text = "↻", fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
+                        } else {
+                            // Parts Compose draws (placeholders, cards); live pages report taps through their frame.
+                            Modifier.pointerInput(tabId) {
+                                detectTapGestures(onTap = { onOpen(tabId) }, onLongPress = { onMenu(true) })
+                            }
+                        },
+                    ),
+        ) {
+            when {
+                window == null && noSources -> Placeholder(window = null, text = NO_SOURCES_TEXT, maxLines = 8)
+                window == null -> Placeholder(window = null, text = "Reading Google's AI answer…")
+                window.isAskWindow && window.tabId == null -> AskCard(window = window, query = query, onAsk = onAsk)
+                else -> {
+                    page(window)
+                    if (window.isAskWindow && tabId != null && needsSignIn(rememberTabUrl(tabId))) {
+                        val context = LocalContext.current
+                        // Stop a logged-out AI going round its sign-in pages in the background.
+                        LaunchedEffect(tabId) { context.components.useCases.sessionUseCases.stopLoading(tabId) }
+                        SignInCard(window = window, onSignIn = { onOpen(tabId) })
                     }
-                    Text(
-                        text = "Open",
-                        modifier =
-                            Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpen(tabId) }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
                 }
             }
-            Box(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface),
-            ) {
-                when {
-                    window == null && noSources -> Placeholder(window = null, text = NO_SOURCES_TEXT, maxLines = 8)
-                    window == null -> Placeholder(window = null, text = "Reading Google's AI answer…")
-                    window.isAskWindow && window.tabId == null -> AskCard(window = window, query = query, onAsk = onAsk)
-                    else -> {
-                        page(window)
-                        val tabId = window.tabId
-                        if (window.isAskWindow && tabId != null && needsSignIn(rememberTabUrl(tabId))) {
-                            val context = LocalContext.current
-                            // Stop a logged-out AI going round its sign-in pages in the background.
-                            LaunchedEffect(tabId) { context.components.useCases.sessionUseCases.stopLoading(tabId) }
-                            SignInCard(window = window, onSignIn = { onOpen(tabId) })
-                        }
-                    }
+            if (window != null) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .shadow(2.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceBright)
+                            .padding(2.dp),
+                ) {
+                    Badge(window = window, size = FAVICON_SIZE)
+                }
+            }
+            if (tabId != null) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
+                    DropdownMenuItem(
+                        text = { Text("Open") },
+                        onClick = {
+                            onMenu(false)
+                            onOpen(tabId)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Reload") },
+                        onClick = {
+                            onMenu(false)
+                            onReload(tabId)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Close") },
+                        onClick = {
+                            onMenu(false)
+                            onClose(tabId)
+                        },
+                    )
                 }
             }
         }
     }
 }
+
+/** The site icon in a window's corner: small, so the page gets the room. */
+private val FAVICON_SIZE = 18.dp
 
 /**
  * A window's live page. It starts the first time the window is shown and then stays while the row keeps the window
