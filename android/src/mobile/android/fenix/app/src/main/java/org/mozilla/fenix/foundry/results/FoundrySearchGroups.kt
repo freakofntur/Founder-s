@@ -171,13 +171,13 @@ data class FoundrySearchGroup(
                     (live == null || it.tabId == null || live.holds(it.tabId))
             }
         // The answer's own images and videos come first ("always prioritise the AI results"); a row the answer left
-        // empty gets Google's own Images or Videos results, so U1 always has both (owner, 2026-12-06).
+        // empty gets Google Images or YouTube's video results, so U1 always has both (owner, 2026-12-06).
         val images = media.filter { it.kind == FoundrySource.Kind.IMAGE }.ifEmpty { listOf(fallback(IMAGES)) }
         val videos = media.filter { it.kind == FoundrySource.Kind.VIDEO }.ifEmpty { listOf(fallback(VIDEOS)) }
         return FoundryRows(images, videos)
     }
 
-    /** Google's own Images (udm=2) or Videos (udm=7) results for this search, as kept once first shown. */
+    /** Google Images or YouTube's video results for this search, as kept once first shown. */
     private fun fallback(which: String): FoundryWindow {
         val key = FALLBACK + which
         windows.firstOrNull { it.key == key }?.let { return it }
@@ -185,8 +185,15 @@ data class FoundrySearchGroup(
         return FoundryWindow(
             key = key,
             role = FoundryWindow.Role.SOURCE,
-            url = "https://www.google.com/search?udm=${if (images) 2 else 7}&q=${Uri.encode(query)}",
-            title = if (images) "Google Images" else "Google Videos",
+            // Images: Google Images, fitted to the window by our page script (foundry=u1, aimode.js fitResults).
+            // Videos: YouTube's search filtered to videos (sp=EgIQAQ==), on the mobile site (owner, 2026-12-06).
+            url =
+                if (images) {
+                    "https://www.google.com/search?udm=2&foundry=u1&q=${Uri.encode(query)}"
+                } else {
+                    "https://m.youtube.com/results?search_query=${Uri.encode(query)}&sp=EgIQAQ%3D%3D"
+                },
+            title = if (images) "Google Images" else "YouTube",
             kind = if (images) FoundrySource.Kind.IMAGE else FoundrySource.Kind.VIDEO,
         )
     }

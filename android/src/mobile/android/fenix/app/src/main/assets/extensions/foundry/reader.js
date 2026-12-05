@@ -96,6 +96,15 @@
         node.remove();
       }
     }
+    // Google's labels for screen readers ("Searching", "AI Mode reply for …") are not part of the answer.
+    for (const node of copy.querySelectorAll("*")) {
+      const text = node.textContent.trim();
+      if (/^(searching|thinking)\b/i.test(text) && text.length < 40) {
+        node.remove();
+      } else if (/^AI Mode (reply|response|answer)\b/i.test(text) && text.length < query.length + 40) {
+        node.remove();
+      }
+    }
     sourcesToEnd(copy);
     return { title: query, siteName: "Google AI answer", content: copy.innerHTML };
   }
@@ -120,7 +129,10 @@
       }
       const kids = [...el.children];
       const strip = kids.length >= 2 && kids.every(isCard);
-      const lone = el.matches("a[href]") && !el.closest("p, li") && isCard(el);
+      // A link inside a sentence (a name, a term) stays where it is; only a link standing on its own moves.
+      const block = el.parentElement?.parentElement || el.parentElement;
+      const around = block ? block.textContent.trim().length - el.textContent.trim().length : 0;
+      const lone = el.matches("a[href]") && !el.closest("p, li") && around < 20 && isCard(el);
       if (strip || lone) {
         blocks.push(el);
       }

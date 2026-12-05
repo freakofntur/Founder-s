@@ -14,6 +14,10 @@
   }
   window.foundryAiModeRunning = true;
   const params = new URLSearchParams(location.search);
+  if (params.get("foundry") === "u1") {
+    fitResults();
+    return;
+  }
   if (params.get("udm") !== "50") {
     return;
   }
@@ -120,7 +124,7 @@
         addressesIn(data, "list", list);
       }
     }
-    const found = shownVideos().concat(citations, list);
+    const found = shownVideos().concat(citations, list, answerVideos());
     if (found.length > 0) {
       return found;
     }
@@ -149,6 +153,66 @@
       }
     }
     return videos;
+  }
+
+  /**
+   * Every video address anywhere in the answer (its links, attributes and data, after the question bubble), for
+   * videos the answer links to without citing them, like a clip in a list of links (owner, 2026-12-06: Shane Gillis's
+   * Tires clip was linked in the answer but never reached U1). They come after the cited sources.
+   */
+  function answerVideos() {
+    const html = document.body.innerHTML;
+    const at = query ? html.toLowerCase().lastIndexOf(query.trim().toLowerCase()) : -1;
+    if (at < 0) {
+      return [];
+    }
+    const text = html
+      .slice(at)
+      .replace(/\\u003d/gi, "=")
+      .replace(/\\u0026/gi, "&")
+      .replace(/\\\//g, "/")
+      .replace(/&amp;/g, "&");
+    const videos = [];
+    const youtube = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/g;
+    for (const match of text.matchAll(youtube)) {
+      videos.push({ href: "https://www.youtube.com/watch?v=" + match[1], title: "", via: "answer" });
+    }
+    const social = /https?:\/\/(?:www\.|m\.)?(?:tiktok|instagram|facebook)\.com\/[^\s"'<>\\]+/g;
+    for (const match of text.matchAll(social)) {
+      try {
+        if (kindOf(new URL(match[0])) === "video") {
+          videos.push({ href: match[0], title: "", via: "answer" });
+        }
+      } catch (e) {}
+    }
+    return videos;
+  }
+
+  /**
+   * U1's stand-in Google Images or Videos results (marked foundry=u1 by the app): hide Google's header and bring the
+   * first results to the top, so the small window shows pictures, not the search box (owner, 2026-12-06).
+   */
+  function fitResults() {
+    let userScrolled = false;
+    window.addEventListener("touchstart", () => (userScrolled = true), { once: true, passive: true });
+    function fit() {
+      if (userScrolled || !document.body) {
+        return;
+      }
+      for (const el of document.body.querySelectorAll("*")) {
+        const style = getComputedStyle(el);
+        if ((style.position === "fixed" || style.position === "sticky") && el.getBoundingClientRect().top <= 1) {
+          el.style.setProperty("display", "none", "important");
+        }
+      }
+      const first = [...document.images].find(img => img.clientWidth >= 80 && img.getBoundingClientRect().top > 0);
+      if (first) {
+        window.scrollTo(0, window.scrollY + first.getBoundingClientRect().top - 4);
+      }
+    }
+    for (const delay of [800, 2500, 5000]) {
+      setTimeout(fit, delay);
+    }
   }
 
   /**
