@@ -52,8 +52,11 @@ data class FoundryWindow(
     val kind: FoundrySource.Kind = FoundrySource.Kind.PAGE,
     val tabId: String? = null,
 ) {
-    /** What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group. */
-    enum class Role { AI_MODE, GOOGLE, SOURCE, CLAUDE, CHATGPT, TAB }
+    /**
+     * What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group.
+     * [MEDIA] is not a tab: it is U1, the search's images and videos as a group of their own (owner, 2026-12-06).
+     */
+    enum class Role { AI_MODE, GOOGLE, SOURCE, CLAUDE, CHATGPT, TAB, MEDIA }
 
     /** Whether this window shows its page as a reading view: a plain web page, not an AI, Google or a video. */
     val wantsReader: Boolean
@@ -67,9 +70,9 @@ data class FoundryWindow(
 /**
  * The two rows of a search group's view. A null entry is a window still waiting for Google's AI answer to be read.
  *
- * @param upper U0, U1, …: tall windows. U0 is Google's results, then the pages the AI answer cites.
- * @param lower L0, L1, …: landscape windows. L0 is the AI answer, then its main source (or the videos and images it
- *   cites), then the AI ask windows.
+ * @param upper U0, U1, …: tall windows. U0 is Google's results, U1 the images and videos the AI answer cites (as one
+ *   window that opens into their own view), then the pages it cites.
+ * @param lower L0, L1, …: landscape windows. L0 is the AI answer, then the AI ask windows.
  */
 data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryWindow?>) {
     /** Drops any window whose tab is already shown in an earlier window: a page can only be shown in one place. */
@@ -139,21 +142,48 @@ data class FoundrySearchGroup(
         val addedPages = added.filter { it.kind == FoundrySource.Kind.PAGE }
         val addedMedia = added.filter { it.kind != FoundrySource.Kind.PAGE }
         if (!sourcesRead) {
-            return FoundryRows(upper = google + listOf(null, null) + addedPages, lower = ai + null + asks + addedMedia)
+            return FoundryRows(upper = google + listOf(null, null) + addedPages, lower = ai + asks + addedMedia)
                 .shownOnce()
         }
 
         val sources = kept.filter { it.role == FoundryWindow.Role.SOURCE }
-        val media = sources.filter { it.kind != FoundrySource.Kind.PAGE }
+        val hasMedia = sources.any { it.kind != FoundrySource.Kind.PAGE }
         val pages = sources.filter { it.kind == FoundrySource.Kind.PAGE }
-        val lowerSources = media.ifEmpty { pages.take(1) }
-        val upperSources = if (media.isEmpty()) pages.drop(1) else pages
+        // The images and videos are one window, U1, that opens into their own view (owner, 2026-12-06): as single
+        // windows in the lower row they looked good but didn't help.
+        val mediaSlot = if (hasMedia) listOf(MEDIA_WINDOW) else emptyList()
         // No sources (yet): an empty U1 says so, instead of leaving a blank space beside Google's results.
-        val sourceSlot: List<FoundryWindow?> = if (sources.isEmpty()) listOf(null) else upperSources
+        val sourceSlot: List<FoundryWindow?> = if (sources.isEmpty()) listOf(null) else mediaSlot + pages
         return FoundryRows(
             upper = google + sourceSlot + addedPages,
-            lower = ai + lowerSources + asks + addedMedia,
+            lower = ai + asks + addedMedia,
         ).shownOnce()
+    }
+
+    /**
+     * The rows of U1, the images and videos the answer cites: images above and videos below, both as landscape
+     * windows like the lower row (owner, 2026-12-06). With only one kind, it takes the upper row.
+     */
+    fun mediaRows(live: FoundryGroupTabs? = null): FoundryRows {
+        val media =
+            windows.filter {
+                it.role == FoundryWindow.Role.SOURCE &&
+                    it.kind != FoundrySource.Kind.PAGE &&
+                    (live == null || it.tabId == null || live.holds(it.tabId))
+            }
+        val images = media.filter { it.kind == FoundrySource.Kind.IMAGE }
+        val videos = media.filter { it.kind == FoundrySource.Kind.VIDEO }
+        return if (images.isEmpty()) FoundryRows(upper = videos, lower = emptyList()) else FoundryRows(images, videos)
+    }
+
+    /** The first image and the first video, shown stacked in U1 while it is closed. */
+    fun mediaPreview(live: FoundryGroupTabs? = null): Pair<FoundryWindow?, FoundryWindow?> {
+        val rows = mediaRows(live)
+        return if (rows.lower.isEmpty()) {
+            rows.upper.getOrNull(0) to rows.upper.getOrNull(1)
+        } else {
+            rows.upper.first() to rows.lower.first()
+        }
     }
 
     private fun isGoogleSearch(url: String): Boolean {
@@ -165,6 +195,9 @@ data class FoundrySearchGroup(
     val hasNoSources: Boolean
         get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE }
 }
+
+/** U1 of a search with images or videos: not a tab, a door to their own view. */
+val MEDIA_WINDOW = FoundryWindow(key = "media", role = FoundryWindow.Role.MEDIA, url = "", title = "Images and videos")
 
 private val GOOGLE_HOST = Regex("""(www\.)?google\.[a-z.]+""")
 

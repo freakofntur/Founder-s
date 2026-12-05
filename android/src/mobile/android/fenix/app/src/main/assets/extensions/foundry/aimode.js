@@ -68,7 +68,11 @@
 
   /** Thumbnails and other files the answer's data mentions that are not sources. */
   function isNoise(url) {
-    return /(^|\.)(ytimg\.com|ggpht\.com|fbcdn\.net|twimg\.com)$/.test(url.hostname) || url.pathname === "/";
+    return (
+      /(^|\.)(ytimg\.com|ggpht\.com|fbcdn\.net|twimg\.com)$/.test(url.hostname) ||
+      url.hostname === "lookaside.instagram.com" ||
+      url.pathname === "/"
+    );
   }
 
   /** Page parts that are never part of the answer: Google's own header, menus, footer and forms. */
@@ -114,7 +118,7 @@
         addressesIn(data, "list", list);
       }
     }
-    const found = citations.concat(list);
+    const found = shownVideos().concat(citations, list);
     if (found.length > 0) {
       return found;
     }
@@ -125,6 +129,24 @@
       }
     }
     return found;
+  }
+
+  /**
+   * The videos the answer actually shows, read from their YouTube thumbnails after the question bubble. Google's
+   * data also lists videos it doesn't show; the ones on screen come first (owner, 2026-12-06: "always prioritise
+   * the AI results").
+   */
+  function shownVideos() {
+    const bubble = questionBubble();
+    const videos = [];
+    for (const img of document.querySelectorAll("img")) {
+      const src = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src") || "";
+      const id = /ytimg\.com\/vi(?:_webp)?\/([\w-]{11})\//.exec(src);
+      if (id && inAnswer(img, bubble)) {
+        videos.push({ href: "https://www.youtube.com/watch?v=" + id[1], title: "", via: "shown" });
+      }
+    }
+    return videos;
   }
 
   /**

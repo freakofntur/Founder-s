@@ -160,6 +160,21 @@ class FoundryGroupViewFragment : DialogFragment() {
      */
     private var pagesAllowed by mutableStateOf(false)
 
+    /**
+     * Whether U1's own view (the search's images and videos) is open instead of the search's rows. Kept across Open
+     * and Back from a Page, so Back lands where you were.
+     */
+    private var mediaOpen by mutableStateOf(false)
+
+    /** Opens or leaves U1's view; pages are handed over between the two views like on first showing. */
+    private fun showMedia(open: Boolean) {
+        if (open == mediaOpen) return
+        pagesAllowed = false
+        mediaOpen = open
+        mediaOpenFor = if (open) groupId else null
+        view?.postDelayed({ pagesAllowed = true }, PAGE_HANDOVER_DELAY_MS)
+    }
+
     /** The page views on screen, so [openPage] can hand their pages over without removing views mid-frame. */
     private val liveViews = mutableMapOf<EngineView, String>()
 
@@ -186,10 +201,13 @@ class FoundryGroupViewFragment : DialogFragment() {
             onBackPressedDispatcher.addCallback(
                 this@FoundryGroupViewFragment,
                 object : OnBackPressedCallback(true) {
-                    override fun handleOnBackStarted(backEvent: BackEventCompat) = freeze()
+                    // Back from U1's view returns to the search's rows; otherwise it closes the panel.
+                    override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                        if (!mediaOpen) freeze()
+                    }
 
                     override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-                        backDrag = backEvent.progress
+                        if (!mediaOpen) backDrag = backEvent.progress
                     }
 
                     override fun handleOnBackCancelled() {
@@ -197,7 +215,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                         unfreeze()
                     }
 
-                    override fun handleOnBackPressed() = close()
+                    override fun handleOnBackPressed() = if (mediaOpen) showMedia(false) else close()
                 },
             )
             window?.apply {
@@ -217,6 +235,7 @@ class FoundryGroupViewFragment : DialogFragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         pagesAllowed = false
+        mediaOpen = mediaOpenFor == groupId
         return content {
             FirefoxTheme {
                 val context = LocalContext.current
@@ -239,6 +258,20 @@ class FoundryGroupViewFragment : DialogFragment() {
                 ) {
                     val plain = tabs?.tabs
                     when {
+                        search != null && mediaOpen ->
+                            GroupView(
+                                groupId = "$groupId/media",
+                                rows = search.mediaRows(tabs),
+                                upperOpening = 0,
+                                lowerOpening = 0,
+                                openAtStart = false,
+                                landscapeUpper = true,
+                                query = search.query,
+                                onSubmit = ::submit,
+                                window = { window, isShown, modifier ->
+                                    Window(window, isShown, search.query, modifier)
+                                },
+                            )
                         search != null ->
                             GroupView(
                                 groupId = groupId,
@@ -250,13 +283,17 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
-                                    Window(
-                                        window,
-                                        isShown,
-                                        search.query,
-                                        modifier,
-                                        noSources = search.hasNoSources && !isReading,
-                                    )
+                                    if (window?.role == FoundryWindow.Role.MEDIA) {
+                                        MediaWindow(search.mediaPreview(tabs), isShown, search.query, modifier)
+                                    } else {
+                                        Window(
+                                            window,
+                                            isShown,
+                                            search.query,
+                                            modifier,
+                                            noSources = search.hasNoSources && !isReading,
+                                        )
+                                    }
                                 },
                             )
                         searchGroups != null && plain != null ->
@@ -318,8 +355,35 @@ class FoundryGroupViewFragment : DialogFragment() {
         }
     }
 
+    /**
+     * U1 while closed: the first image above the first video, each a small live window. A tap anywhere opens U1's
+     * own view; sideways drags still move the row.
+     */
+    @Composable
+    private fun MediaWindow(
+        preview: Pair<FoundryWindow?, FoundryWindow?>,
+        isShown: Boolean,
+        query: String,
+        modifier: Modifier,
+    ) {
+        Box(modifier = modifier) {
+            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+                listOfNotNull(preview.first, preview.second).forEach { w ->
+                    Window(w, isShown, query, Modifier.fillMaxWidth().weight(1f))
+                }
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) { detectTapGestures(onTap = { showMedia(true) }) },
+            )
+        }
+    }
+
     /** Closes the panel with its animation (tap outside, Back). */
     private fun close() {
+        mediaOpenFor = null
         freeze()
         closing = true
     }
@@ -388,6 +452,9 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     private companion object {
+        /** The group whose U1 view was open when the panel left for a Page, so Back reopens it there. */
+        var mediaOpenFor: String? = null
+
         /** How long after the panel closes before its hidden pages are unloaded. */
         const val UNLOAD_DELAY_MS = 600L
 
@@ -424,6 +491,7 @@ private fun GroupView(
     openAtStart: Boolean,
     query: String,
     onSubmit: (String) -> Unit,
+    landscapeUpper: Boolean = false,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
@@ -452,10 +520,11 @@ private fun GroupView(
             val lowerHeight = minOf((maxWidth - EDGE * 2) * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
             Column(modifier = Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
                 val upperShown by mostlyVisible(upper)
+                // U1's own view shows both rows as landscape windows, like the lower row (owner, 2026-12-06).
                 WindowRow(
                     state = upper,
-                    pageSize = PageSize.Fixed(upperWidth),
-                    modifier = Modifier.weight(1f),
+                    pageSize = if (landscapeUpper) PageSize.Fill else PageSize.Fixed(upperWidth),
+                    modifier = if (landscapeUpper) Modifier.height(lowerHeight) else Modifier.weight(1f),
                 ) { i ->
                     window(rows.upper[i], i in upperShown, Modifier.fillMaxSize())
                 }
@@ -1183,6 +1252,7 @@ private fun label(window: FoundryWindow): String =
                 FoundrySource.Kind.PAGE -> host(window.url)
             }
         FoundryWindow.Role.TAB -> window.title.ifBlank { host(window.url) }
+        FoundryWindow.Role.MEDIA -> window.title
     }
 
 private fun host(url: String): String = Uri.parse(url).host.orEmpty().removePrefix("www.").removePrefix("m.")

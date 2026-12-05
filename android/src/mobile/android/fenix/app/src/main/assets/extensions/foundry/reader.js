@@ -76,12 +76,15 @@
     if (!question) {
       return null;
     }
-    let turn = question.parentElement;
-    const enough = question.textContent.length + 120;
-    while (turn && turn !== document.body && turn.innerText.length < enough) {
+    // Climb from the question to the biggest block that still holds only this conversation: stop below the block that
+    // also holds the "Ask anything" box or Google's tab links (Images, Videos…). Stopping at the first block with
+    // some text kept only the answer's first paragraph (owner, 2026-12-06).
+    const outside = 'textarea, input[type="text"], a[href*="udm="], [role="navigation"]';
+    let turn = question;
+    while (turn.parentElement && turn.parentElement !== document.body && !turn.parentElement.querySelector(outside)) {
       turn = turn.parentElement;
     }
-    if (!turn || turn === document.body) {
+    if (turn === question || turn.innerText.length < question.textContent.length + 120) {
       return null;
     }
     const copy = turn.cloneNode(true);
