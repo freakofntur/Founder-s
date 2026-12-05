@@ -105,10 +105,13 @@
     style.textContent = `
       :host { background: #fff; color: #1d1b20; }
       @media (prefers-color-scheme: dark) { :host { background: #1d1b20; color: #e6e0e9; } a { color: #a8c7fa; } }
+      /* Everything centred, paragraphs too (owner, 2026-12-05). */
       .page { box-sizing: border-box; width: 100%; max-width: 38em; margin: 0 auto; padding: 14px 12px 48px;
+              text-align: center;
               font: 15px/1.55 Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
       .page * { max-width: 100%; box-sizing: border-box; }
-      ul, ol { padding-left: 1.3em; }
+      ul, ol { padding-left: 0; list-style-position: inside; }
+      pre, table { text-align: left; }
       h1 { text-align: center; font-size: 1.3em; line-height: 1.25; margin: 0.2em 0 0.3em; }
       .site { text-align: center; opacity: 0.65; font-size: 0.8em; margin-bottom: 1.2em; }
       img, video, figure, picture, svg { max-width: 100%; height: auto; display: block; margin: 12px auto; }
