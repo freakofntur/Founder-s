@@ -64,6 +64,12 @@
     return window.innerWidth < screen.width * 0.85 || window.innerHeight < screen.height * 0.6;
   }
 
+  /**
+   * Google's and YouTube's own pages are never cleared this way: Google's AI answer lives in a floating, full-window
+   * container that starts out empty, and hiding it as a "pop-up" stopped the answer showing at all (2026-12-06).
+   */
+  const OWN_PAGES = /(^|\.)(google\.[a-z.]+|youtube\.com)$/.test(location.hostname);
+
   /** A pop-up of any wording: a dialog, or something floating above the page that isn't the page itself. */
   function overlay(el, style) {
     if (el.matches('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
@@ -74,10 +80,9 @@
     }
     const rect = el.getBoundingClientRect();
     const area = (rect.width * rect.height) / (window.innerWidth * window.innerHeight);
-    // The page's own frame can be fixed too: a pop-up sits on top (high z-index) or covers only part of the screen,
-    // and holds little of the page's text.
-    const onTop = parseInt(style.zIndex, 10) >= 100;
-    return area > 0.05 && (onTop || area < 0.9) && (el.innerText || "").length < 1500;
+    // The page's own frame can be fixed too, and fill the window: a pop-up covers only part of it and holds little of
+    // the page's text (full-window pop-ups are dialogs, caught above).
+    return area > 0.05 && area < 0.9 && (el.innerText || "").length < 1500;
   }
 
   const style = document.createElement("style");
@@ -139,7 +144,7 @@
       const style = getComputedStyle(el);
       const position = style.position;
       const floats = position === "fixed" || position === "sticky" || el.matches('[role="dialog"], [role="alertdialog"]');
-      if ((floats && isPopup(el)) || (preview && overlay(el, style))) {
+      if ((floats && isPopup(el)) || (preview && !OWN_PAGES && overlay(el, style))) {
         el.setAttribute("data-foundry-popup", "");
       }
     }
@@ -157,6 +162,31 @@
     }
   }
 
+  /**
+   * A YouTube video in a preview shows its thumbnail (owner, 2026-12-06: the U0l windows were a black player). The
+   * picture covers the small window only; a full page is YouTube's own.
+   */
+  function videoThumbnail() {
+    const youtube = /(^|\.)youtube\.com$/.test(location.hostname);
+    const id = youtube && /(?:[?&]v=|\/shorts\/)([\w-]{11})/.exec(location.href);
+    let thumb = document.querySelector("foundry-thumb");
+    if (!id) {
+      thumb?.remove();
+      return;
+    }
+    if (!thumb) {
+      thumb = document.createElement("foundry-thumb");
+      document.documentElement.append(thumb);
+    }
+    thumb.style.cssText =
+      "position:fixed;inset:0;z-index:2147483645;pointer-events:none;background:#000 center/contain no-repeat;" +
+      `background-image:url("https://i.ytimg.com/vi/${id[1]}/hqdefault.jpg");` +
+      "display:" + (inPreview() ? "block" : "none");
+  }
+  window.addEventListener("resize", videoThumbnail);
+  // YouTube changes the address without loading a new page.
+  window.addEventListener("yt-navigate-finish", videoThumbnail);
+
   let queued = false;
   const observer = new MutationObserver(() => {
     if (!queued) {
@@ -168,7 +198,9 @@
     }
   });
   tidy();
+  videoThumbnail();
   document.addEventListener("DOMContentLoaded", tidy);
+  document.addEventListener("DOMContentLoaded", videoThumbnail);
   window.addEventListener("load", tidy);
   observer.observe(document.documentElement, { childList: true, subtree: true });
   // Pop-ups come early; stop watching after a while so long pages don't pay for it.

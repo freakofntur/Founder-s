@@ -300,6 +300,9 @@
       if (AI_MODE) {
         // The answer hasn't arrived yet: look again shortly.
         setTimeout(() => wanted && show(), AI_REFRESH_MS);
+      } else {
+        // Not an article (at least not yet): show the page itself.
+        removeCurtain();
       }
       return;
     }
@@ -363,10 +366,11 @@
     savedOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     document.documentElement.appendChild(cover);
+    removeCurtain();
     place();
     const same = fromPage && findIn(page, fromPage);
     if (same) {
-      cover.scrollTop = same.getBoundingClientRect().top - cover.getBoundingClientRect().top - 8;
+      cover.scrollTop = same.getBoundingClientRect().top - cover.getBoundingClientRect().top + offsetIn(same, fromPage);
     }
     window.visualViewport?.addEventListener("resize", place);
     window.visualViewport?.addEventListener("scroll", place);
@@ -403,36 +407,49 @@
   /** The paragraphs, headings and items a reading position is kept by. */
   const BLOCKS = "p, li, h1, h2, h3, h4, h5, blockquote, td, figcaption";
 
-  /** The start of the first block still on screen in the reading view; empty at the very top. */
+  /**
+   * Where a reading position is: the block at the top edge, and how far into it (0 = its top, 1 = its bottom), so a
+   * round trip page → reading view → page lands on the same line instead of creeping down a block each time.
+   */
+  function anchorOf(block, top) {
+    const rect = block.getBoundingClientRect();
+    const ratio = rect.height > 0 ? Math.min(Math.max((top - rect.top) / rect.height, 0), 1) : 0;
+    return { text: block.textContent.trim().replace(/\s+/g, " ").slice(0, 60), ratio };
+  }
+
+  /** The reading view's position; null at the very top. */
   function readerAnchor() {
     if (!cover || !coverPage || cover.scrollTop < 20) {
-      return "";
+      return null;
     }
+    const top = cover.getBoundingClientRect().top;
     for (const block of coverPage.querySelectorAll(BLOCKS)) {
-      if (block.getBoundingClientRect().bottom > 30 && block.textContent.trim().length > 10) {
-        return block.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+      if (block.getBoundingClientRect().bottom > top + 1 && block.textContent.trim().length > 10) {
+        return anchorOf(block, top);
       }
     }
-    return "";
+    return null;
   }
 
-  /** The start of the block at the top of the page on screen; empty at the very top. */
+  /** The page's position; null at the very top. */
   function pageAnchor() {
     if (window.scrollY < 20) {
-      return "";
+      return null;
     }
-    for (const y of [40, 90, 140, 200]) {
-      const block = document.elementFromPoint(window.innerWidth / 2, y)?.closest(BLOCKS);
-      if (block && block.textContent.trim().length > 10) {
-        return block.textContent.trim().replace(/\s+/g, " ").slice(0, 60);
+    for (const x of [0.5, 0.3, 0.7]) {
+      for (const y of [2, 30, 60, 100]) {
+        const block = document.elementFromPoint(window.innerWidth * x, y)?.closest(BLOCKS);
+        if (block && block.textContent.trim().length > 10) {
+          return anchorOf(block, 0);
+        }
       }
     }
-    return "";
+    return null;
   }
 
-  /** The block in [root] whose text starts like [anchor]. */
+  /** The block in [root] whose text starts like [anchor]'s. */
   function findIn(root, anchor) {
-    const needle = anchor.slice(0, 40);
+    const needle = anchor.text.slice(0, 40);
     for (const block of root.querySelectorAll(BLOCKS)) {
       if (block.textContent.trim().replace(/\s+/g, " ").startsWith(needle)) {
         return block;
@@ -441,7 +458,33 @@
     return null;
   }
 
+  /** How far below the top of [block] the anchor's line is, in pixels. */
+  function offsetIn(block, anchor) {
+    return block.getBoundingClientRect().height * anchor.ratio;
+  }
+
+  let curtain = null;
+
+  function addCurtain() {
+    if (curtain || cover) {
+      return;
+    }
+    curtain = document.createElement("foundry-curtain");
+    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    curtain.style.cssText =
+      "position:fixed;inset:0;z-index:2147483646;display:block;background:" + (dark ? "#1d1b20" : "#fff");
+    document.documentElement.appendChild(curtain);
+    // Never hide a page for long if no answer comes.
+    setTimeout(removeCurtain, 8000);
+  }
+
+  function removeCurtain() {
+    curtain?.remove();
+    curtain = null;
+  }
+
   function hide() {
+    removeCurtain();
     if (!cover) {
       return;
     }
@@ -457,7 +500,7 @@
     document.documentElement.style.overflow = savedOverflow;
     const same = anchor && findIn(document.body, anchor);
     if (same) {
-      same.scrollIntoView({ block: "start" });
+      window.scrollTo(0, window.scrollY + same.getBoundingClientRect().top + offsetIn(same, anchor));
     }
   }
 
@@ -473,6 +516,10 @@
       heard = true;
       wanted = !!message.reader;
       if (wanted) {
+        // Until the reading view is ready, a plain backdrop instead of the page flashing by (owner, 2026-12-06).
+        if (!cover && article === undefined && !AI_MODE) {
+          addCurtain();
+        }
         whenReady(() => wanted && show());
       } else {
         hide();

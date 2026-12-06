@@ -193,29 +193,32 @@
       const root = cover.attachShadow({ mode: "closed" });
       const style = document.createElement("style");
       style.textContent = `
+        /* One picture at a time, snapping like a feed (owner, 2026-12-06), never larger than the picture itself. */
         :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; display: block;
                 background: #1c1b22; color: #fbfbfe; overflow-y: auto; font: 16px/1.4 sans-serif;
-                scroll-behavior: smooth; }
+                scroll-snap-type: y mandatory; }
         @media (min-height: 561px) { :host { display: none; } }
-        h1 { font-size: 20px; text-align: center; margin: 14px 12px 2px; }
-        .site { text-align: center; color: #9e9ea6; font-size: 13px; margin-bottom: 10px; }
-        /* Two staggered columns: every picture keeps its own shape (owner, 2026-12-06: no stretching). */
-        .grid { columns: 2; column-gap: 8px; padding: 0 8px 16px; }
-        figure { break-inside: avoid; margin: 0 0 8px; text-align: center; }
-        img { width: 100%; height: auto; display: block; margin: 0 auto; border-radius: 10px;
-              background: #2b2a33; opacity: 0; transition: opacity 250ms ease-out; }
+        header { scroll-snap-align: start; padding: 10px 12px 6px; text-align: center; }
+        h1 { font-size: 18px; margin: 0; }
+        .site { color: #9e9ea6; font-size: 12px; }
+        figure { box-sizing: border-box; height: 100vh; margin: 0; padding: 10px 12px; scroll-snap-align: start;
+                 display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100% - 24px);
+              object-fit: contain; border-radius: 10px; background: #2b2a33;
+              opacity: 0; transition: opacity 250ms ease-out; }
         img.ready { opacity: 1; }
-        figcaption { font-size: 11px; color: #b8b8c2; margin-top: 3px; overflow: hidden; text-overflow: ellipsis;
-                     white-space: nowrap; }
+        figcaption { max-width: 100%; font-size: 12px; color: #b8b8c2; margin-top: 6px; overflow: hidden;
+                     text-overflow: ellipsis; white-space: nowrap; }
       `;
       const title = document.createElement("h1");
       title.textContent = params.get("q") || "";
       const site = document.createElement("div");
       site.className = "site";
       site.textContent = "Google Images";
+      const header = document.createElement("header");
+      header.append(title, site);
       grid = document.createElement("div");
-      grid.className = "grid";
-      root.append(style, title, site, grid);
+      root.append(style, header, grid);
       document.documentElement.append(cover);
     }
 
@@ -239,9 +242,9 @@
         }
         const figure = document.createElement("figure");
         const picture = document.createElement("img");
-        // Never blown up past twice its own size: small thumbnails stay sharp instead of stretched.
-        picture.style.maxWidth = img.naturalWidth * 2 + "px";
-        picture.style.aspectRatio = img.naturalWidth + " / " + img.naturalHeight;
+        // Never shown larger than it is: a small picture sits in the middle rather than being stretched.
+        picture.style.maxWidth = "min(100%, " + img.naturalWidth + "px)";
+        picture.style.maxHeight = "min(calc(100% - 24px), " + img.naturalHeight + "px)";
         picture.alt = img.alt || "";
         picture.addEventListener("load", () => picture.classList.add("ready"), { once: true });
         picture.src = src;
