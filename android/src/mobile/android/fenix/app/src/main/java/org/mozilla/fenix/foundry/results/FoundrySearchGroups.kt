@@ -551,11 +551,14 @@ object FoundrySearchGroups {
             val updated =
                 group.windows.map { w ->
                     val seen = sources.firstOrNull { "src:${it.url}" == w.key }
+                    // The latest report names a source best (see aimode.js): take its title and its label.
                     when {
                         seen == null -> w
-                        seen.labelled && !w.labelled -> w.copy(labelled = true, title = w.title.ifBlank { seen.title })
-                        w.title.isBlank() && seen.title.isNotBlank() -> w.copy(title = seen.title)
-                        else -> w
+                        else ->
+                            w.copy(
+                                labelled = w.labelled || seen.labelled,
+                                title = seen.title.ifBlank { w.title },
+                            )
                     }
                 }
             if (added.isEmpty() && group.sourcesRead && updated == group.windows) return@update group

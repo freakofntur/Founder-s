@@ -28,6 +28,8 @@
   const GIVE_UP_MS = 180000;
   /** The answer counts as finished once its list of sources has held still for this many checks. */
   const STILL_TICKS = 4;
+  /** How long to keep looking for late cards after the answer is done. */
+  const LATE_WATCH_MS = 60000;
   const started = Date.now();
   let sentCount = -1;
 
@@ -440,7 +442,11 @@
       if (via === "label" || via === "link") {
         labelled.add(key);
       }
-      if (title && !titles.has(key)) {
+      // A later mention names it better than an earlier one: a card or the video's own label beats the paragraph
+      // that cited it (owner, 2026-12-06: "5 Things…" was titled "Wikipedia" from a shared paragraph). Plain links
+      // only name what nothing else has.
+      const better = via === "label" || via.endsWith("-card") || via === "list";
+      if (title && (better || !titles.has(key))) {
         titles.set(key, title);
       }
       if (seen.has(key)) {
@@ -563,6 +569,26 @@
    * while the answer is still streaming (the app only ever adds windows after the ones it has). When the list has held
    * still for a few checks, or at the give-up, it sends a last time with `done`.
    */
+  /**
+   * After the last word, keeps looking for a minute: the end strip's cards and their labels can appear after the
+   * list held still, and the "/goto" links take a moment to follow (owner, 2026-12-06: one "duck" search got them,
+   * the next didn't). Anything new is sent as it turns up.
+   */
+  function lateWatch(count) {
+    const until = Date.now() + LATE_WATCH_MS;
+    let known = count;
+    (function look() {
+      const sources = collect();
+      if (sources.length > known) {
+        known = sources.length;
+        send(sources, true);
+      }
+      if (Date.now() < until) {
+        setTimeout(look, TICK_MS * 2);
+      }
+    })();
+  }
+
   function tick() {
     const sources = collect();
     stillTicks = sources.length === lastCount ? stillTicks + 1 : 0;
@@ -581,6 +607,7 @@
     if (finished || timedOut) {
       send(sources, true);
       scrollToAnswer();
+      lateWatch(sources.length);
       return;
     }
     if (sources.length > 0 && sources.length !== sentCount) {
