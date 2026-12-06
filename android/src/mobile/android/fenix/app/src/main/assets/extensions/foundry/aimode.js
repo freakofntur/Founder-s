@@ -149,17 +149,26 @@
         addressesIn(data, "list", list);
       }
     }
-    const found = shownVideos().concat(citations, list, labelledCards(), answerVideos());
-    if (found.length > 0) {
-      return found;
-    }
+    // Plain links in the answer always count too, after Google's data (owner, 2026-12-06: an answer with no
+    // citation data showed its video cards as plain links, and none reached U0). Links through Google's redirects
+    // are followed like the end cards; Google's own pages are dropped later.
+    const links = [];
     const bubble = questionBubble();
     for (const anchor of document.querySelectorAll("a[href]")) {
-      if (inAnswer(anchor, bubble)) {
-        found.push({ href: anchor.getAttribute("href"), title: titleOf(anchor), via: "link" });
+      if (!inAnswer(anchor, bubble)) {
+        continue;
       }
+      const raw = anchor.getAttribute("href") || "";
+      const viaGoogle = raw.startsWith("/goto") || (raw.startsWith("/url") && !/[?&]q=https?/.test(raw));
+      links.push({
+        href: viaGoogle ? location.origin + raw : raw,
+        title: titleOf(anchor),
+        via: "link",
+        goto: viaGoogle,
+        video: /,\s*video\b/i.test(anchor.getAttribute("aria-label") || ""),
+      });
     }
-    return found;
+    return shownVideos().concat(citations, list, labelledCards(), answerVideos(), links);
   }
 
   /**
@@ -367,29 +376,34 @@
   function labelledCards() {
     const bubble = questionBubble();
     const cards = [];
-    // Any labelled element, not only links: some cards are buttons or blocks with the link inside or around them.
-    for (const anchor of document.querySelectorAll('[aria-label*=", "]')) {
-      if (!inAnswer(anchor, bubble)) {
-        continue;
-      }
+    function add(anchor, video) {
       const label = anchor.getAttribute("aria-label") || "";
-      const link = anchor.matches("a[href]") ? anchor : anchor.closest("a[href]") || anchor.querySelector("a[href]");
-      const raw =
-        (link && link.getAttribute("href")) ||
-        anchor.getAttribute("data-href") ||
-        anchor.getAttribute("data-url") ||
-        "";
+      let raw = anchor.getAttribute("href") || "";
       if (!raw || raw.startsWith("#") || raw.startsWith("javascript")) {
-        continue;
+        // A card without a usable link: its YouTube thumbnail still names the video.
+        const thumb = /ytimg\.com\/vi(?:_webp)?\/([\w-]{11})\//.exec(anchor.outerHTML);
+        raw = thumb ? "https://www.youtube.com/watch?v=" + thumb[1] : "";
       }
-      const viaGoogle = raw.startsWith("/goto") || raw.startsWith("/url");
+      if (!raw) {
+        return;
+      }
+      const viaGoogle = raw.startsWith("/goto") || (raw.startsWith("/url") && !/[?&]q=https?/.test(raw));
       cards.push({
         href: viaGoogle ? location.origin + raw : raw,
         title: label.split(",")[0].trim().slice(0, 140),
         via: "label",
-        goto: viaGoogle && !/[?&]q=https?/.test(raw),
-        video: /,\s*video\b/i.test(label),
+        goto: viaGoogle,
+        video,
       });
+    }
+    // Videos: exactly the owner's search, a[aria-label*=", video"], anywhere on the page (2026-12-06).
+    const videos = new Set(document.querySelectorAll('a[aria-label*=", video"]'));
+    videos.forEach(anchor => add(anchor, true));
+    // Other labelled links inside the answer (pages), after the videos.
+    for (const anchor of document.querySelectorAll('a[aria-label*=", "]')) {
+      if (!videos.has(anchor) && inAnswer(anchor, bubble)) {
+        add(anchor, false);
+      }
     }
     return cards;
   }
@@ -423,7 +437,7 @@
       if (via === "citation") {
         cited.set(key, (cited.get(key) || 0) + 1);
       }
-      if (via === "label") {
+      if (via === "label" || via === "link") {
         labelled.add(key);
       }
       if (title && !titles.has(key)) {

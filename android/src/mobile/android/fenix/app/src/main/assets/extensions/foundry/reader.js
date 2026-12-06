@@ -60,7 +60,7 @@
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       // The bubble is the query on its own, not the same word inside the answer's sentences ("A duck is…").
-      if (node.data.trim().toLowerCase() === wanted && node.parentElement && !inSentence(node.parentElement, 1)) {
+      if (node.data.trim().toLowerCase() === wanted && node.parentElement && !besideWords(node.parentElement)) {
         last = node.parentElement;
       }
     }
@@ -97,7 +97,8 @@
     // and real controls go.
     for (const node of copy.querySelectorAll('button, [role="button"]')) {
       const words = node.textContent.trim();
-      const chip = node.querySelector("img, svg") || /\+\d+$/.test(words) || words.length === 0 || words.length > 80;
+      // A source chip shows a site logo (an image) or "+1"; a word with just an icon ("duck ⓘ") keeps its word.
+      const chip = node.querySelector("img") || /\+\d+$/.test(words) || words.length === 0 || words.length > 80;
       if (chip) {
         node.remove();
       } else {
@@ -122,8 +123,17 @@
     for (let text = markers.nextNode(); text; text = markers.nextNode()) {
       text.data = text.data.replace(/\[Highlight (start|end)\]\s*/gi, "");
     }
-    // Only the question bubble goes; the same word inside a sentence ("A duck is…") stays.
+    // The question bubble and its labels go ("You said: duck", the time it was asked); the same word inside a
+    // sentence ("A duck is…") stays.
     copy.querySelectorAll("[data-foundry-question]").forEach(node => node.remove());
+    for (const node of copy.querySelectorAll("*")) {
+      const text = node.textContent.trim();
+      const alone = text.toLowerCase() === query.trim().toLowerCase() && !besideWords(node);
+      const label = text.length < query.length + 20 && (/^You said:/i.test(text) || /^\d{1,2}:\d{2}\s?(AM|PM)?$/i.test(text));
+      if (alone || label) {
+        node.remove();
+      }
+    }
     // Google's labels for screen readers ("Searching", "AI Mode reply for …") are not part of the answer.
     for (const node of copy.querySelectorAll("*")) {
       const text = node.textContent.trim();
@@ -135,6 +145,32 @@
     }
     sourcesToEnd(copy);
     return { title: query, siteName: "Google AI answer", content: copy.innerHTML };
+  }
+
+  /**
+   * Whether [el] has words right beside it, as a word in a sentence does ("A <b>duck</b> is…"); the question bubble
+   * stands alone, with only other blocks (a time, buttons) around it. Wrappers holding just [el]'s own text are
+   * skipped first, since Google nests words several layers deep.
+   */
+  function besideWords(el) {
+    let word = el;
+    while (word.parentElement && word.parentElement.textContent.trim() === word.textContent.trim()) {
+      word = word.parentElement;
+    }
+    const around = word.parentElement;
+    if (!around) {
+      return false;
+    }
+    const INLINE = /^(A|B|I|EM|STRONG|SPAN|MARK|CODE|SUP|SUB|U|SMALL)$/;
+    return [...around.childNodes].some(node => {
+      if (node === word) {
+        return false;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        return /\w/.test(node.data);
+      }
+      return node.nodeType === Node.ELEMENT_NODE && INLINE.test(node.tagName) && /\w/.test(node.textContent);
+    });
   }
 
   /** Whether [el] sits inside running text: one of its nearest few ancestors has clearly more words than it does. */

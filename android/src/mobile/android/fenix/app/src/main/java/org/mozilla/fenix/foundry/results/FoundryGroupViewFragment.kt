@@ -171,9 +171,15 @@ class FoundryGroupViewFragment : DialogFragment() {
      */
     private var mediaOpen by mutableStateOf(false)
 
-    /** Opens or leaves U1's view; pages are handed over between the two views like on first showing. */
-    private fun showMedia(open: Boolean) {
+    /**
+     * Opens or leaves U0's own view; pages are handed over between the two views like on first showing. Opening at
+     * [images]/[videos] starts its rows on the windows U0 was showing (owner, 2026-12-06).
+     */
+    private fun showMedia(open: Boolean, images: Int? = null, videos: Int? = null) {
         if (open == mediaOpen) return
+        if (open && images != null && videos != null) {
+            FoundrySearchGroups.savePosition(requireContext(), "$groupId/media", images, videos)
+        }
         pagesAllowed = false
         mediaOpen = open
         mediaOpenFor = if (open) groupId else null
@@ -267,8 +273,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                             GroupView(
                                 groupId = "$groupId/media",
                                 rows = search.mediaRows(tabs),
-                                upperOpening = 0,
-                                lowerOpening = 0,
+                                upperOpening = MEDIA_OPENING,
+                                lowerOpening = MEDIA_OPENING,
                                 openAtStart = false,
                                 landscapeUpper = true,
                                 query = search.query,
@@ -331,6 +337,7 @@ class FoundryGroupViewFragment : DialogFragment() {
         query: String,
         modifier: Modifier,
         noSources: Boolean = false,
+        onTap: (() -> Unit)? = null,
     ) {
         val tabId = window?.tabId
         if (tabId != null) {
@@ -343,7 +350,7 @@ class FoundryGroupViewFragment : DialogFragment() {
             menuOpen = tabId != null && menuFor == tabId,
             modifier = modifier,
             onMenu = { open -> menuFor = if (open) tabId else null },
-            onOpen = { id -> openPage(id) },
+            onOpen = { id -> onTap?.invoke() ?: openPage(id) },
             onReload = { id -> requireComponents.useCases.sessionUseCases.reload(id) },
             onClose = { id -> requireComponents.useCases.tabsUseCases.removeTab(id) },
             onAsk = { w -> FoundrySearchGroups.ensureTab(requireContext(), groupId, w) },
@@ -354,7 +361,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                 show = isShown && pagesAllowed,
                 picture = if (frozen) w.tabId?.let { pictures[it] } else null,
                 liveViews = liveViews,
-                onTap = { tabId -> openPage(tabId) },
+                // A tap opens the page, or does what the caller asks (U0's windows open U0's own view).
+                onTap = { tabId -> onTap?.invoke() ?: openPage(tabId) },
                 onLongPress = { tabId -> menuFor = tabId },
             )
         }
@@ -370,16 +378,34 @@ class FoundryGroupViewFragment : DialogFragment() {
         val outer = LocalNestedRows.current
         val key = remember { Any() }
         DisposableEffect(outer) { onDispose { outer?.areas?.remove(key) } }
+        // U0 and its own view share one remembered position, so each opens where the other was left (owner,
+        // 2026-12-06).
+        val context = LocalContext.current
+        val place = "$groupId/media"
+        val saved = remember { FoundrySearchGroups.position(context, place) }
+        fun start(saved: Int?, size: Int) = (saved ?: MEDIA_OPENING).coerceIn(0, (size - 1).coerceAtLeast(0))
+        val images = rememberPagerState(initialPage = start(saved?.first, rows.upper.size)) { rows.upper.size }
+        val videos = rememberPagerState(initialPage = start(saved?.second, rows.lower.size)) { rows.lower.size }
+        val imagesMoved = KeepOpeningUntilMoved(images, MEDIA_OPENING, rows.upper.size, alreadyMoved = saved != null)
+        val videosMoved = KeepOpeningUntilMoved(videos, MEDIA_OPENING, rows.lower.size, alreadyMoved = saved != null)
+        LaunchedEffect(images, videos) {
+            snapshotFlow { Triple(images.settledPage, videos.settledPage, imagesMoved.value || videosMoved.value) }
+                .collect { (i, v, moved) -> if (moved) FoundrySearchGroups.savePosition(context, place, i, v) }
+        }
+        // A tap anywhere on U0 (its windows or the space between them, not its dots) opens U0's own view at the image
+        // and video it shows now.
+        val open = { showMedia(true, images.currentPage, videos.currentPage) }
         Column(
-            modifier = modifier.onGloballyPositioned { outer?.areas?.set(key, it.boundsInRoot()) },
+            modifier =
+                modifier
+                    .onGloballyPositioned { outer?.areas?.set(key, it.boundsInRoot()) }
+                    .pointerInput(Unit) { detectTapGestures(onTap = { open() }) },
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            listOf(rows.upper, rows.lower).filter { it.isNotEmpty() }.forEach { windows ->
-                val state = rememberPagerState(initialPage = MEDIA_OPENING.coerceAtMost(windows.size - 1)) { windows.size }
-                KeepOpeningUntilMoved(state, MEDIA_OPENING, windows.size, alreadyMoved = false)
+            listOf(images to rows.upper, videos to rows.lower).filter { it.second.isNotEmpty() }.forEach { (state, windows) ->
                 val shown by mostlyVisible(state)
                 WindowRow(state = state, pageSize = PageSize.Fill, modifier = Modifier.weight(1f), edge = 0.dp) { i ->
-                    Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize())
+                    Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize(), onTap = open)
                 }
                 RowDots(state = state, count = windows.size, shown = shown)
             }
