@@ -133,7 +133,7 @@
         addressesIn(data, "list", list);
       }
     }
-    const found = shownVideos().concat(citations, list, answerVideos());
+    const found = shownVideos().concat(citations, list, labelledCards(), answerVideos());
     if (found.length > 0) {
       return found;
     }
@@ -343,10 +343,42 @@
     return null;
   }
 
+  /**
+   * The answer's cards and chips by their spoken label (owner, 2026-12-06: cards carry aria-label="title, site, …",
+   * and ", video" marks a video). A second way in besides Google's data, in case that changes. Links through Google's
+   * redirects are followed like the end cards.
+   */
+  function labelledCards() {
+    const bubble = questionBubble();
+    const cards = [];
+    for (const anchor of document.querySelectorAll('a[aria-label*=", "]')) {
+      if (!inAnswer(anchor, bubble)) {
+        continue;
+      }
+      const label = anchor.getAttribute("aria-label") || "";
+      const raw = anchor.getAttribute("href") || "";
+      if (!raw) {
+        continue;
+      }
+      const viaGoogle = raw.startsWith("/goto") || raw.startsWith("/url");
+      cards.push({
+        href: viaGoogle ? location.origin + raw : raw,
+        title: label.split(",")[0].trim().slice(0, 140),
+        via: "label",
+        goto: viaGoogle && !/[?&]q=https?/.test(raw),
+        video: /,\s*video\b/i.test(label),
+      });
+    }
+    return cards;
+  }
+
   function collect() {
     const seen = new Set();
     const sources = [];
-    for (const { href: given, title, via, goto } of addressesInOrder()) {
+    /** How often the answer cites each address, to put the pages it leans on most first (U2, U3…). */
+    const cited = new Map();
+    const all = addressesInOrder();
+    for (const { href: given, title, via, goto, video } of all) {
       const raw = goto ? resolveGoto(given) : given;
       if (!raw) {
         continue;
@@ -364,13 +396,21 @@
       // One YouTube video, one window: a Short and the same video's watch link count once.
       const youtubeId = /(?:\/shorts\/|[?&]v=)([\w-]{11})/.exec(url.href);
       const key = /(^|\.)youtube\.com$/.test(url.hostname) && youtubeId ? "yt:" + youtubeId[1] : url.href;
+      if (via === "citation") {
+        cited.set(key, (cited.get(key) || 0) + 1);
+      }
       if (seen.has(key)) {
         continue;
       }
       seen.add(key);
-      sources.push({ url: url.href, title, kind: kindOf(url), via });
+      sources.push({ url: url.href, title, kind: video ? "video" : kindOf(url), via, key });
     }
-    return sources;
+    const weight = source => cited.get(source.key) || 0;
+    const pages = sources.filter(source => source.kind === "page");
+    const order = new Map(pages.map((source, index) => [source, index]));
+    pages.sort((a, b) => weight(b) - weight(a) || order.get(a) - order.get(b));
+    let next = 0;
+    return sources.map(source => (source.kind === "page" ? pages[next++] : source)).map(({ key, ...rest }) => rest);
   }
 
   let lastCount = -1;
