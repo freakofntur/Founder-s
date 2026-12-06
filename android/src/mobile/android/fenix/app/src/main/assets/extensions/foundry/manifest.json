@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "2.63",
+  "version": "2.64",
   "content_scripts": [
     {
       "matches": [
@@ -23,6 +23,8 @@
         "https://*/*"
       ],
       "js": [
+        "readability/readability-readerable-0.4.2.js",
+        "readability/readability-0.4.2.js",
         "reader.js"
       ],
       "run_at": "document_start"
@@ -36,17 +38,6 @@
         "tidy.js"
       ],
       "run_at": "document_start"
-    },
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "js": [
-        "readability/readability-readerable-0.4.2.js",
-        "readability/readability-0.4.2.js"
-      ],
-      "run_at": "document_end"
     }
   ],
   "permissions": [

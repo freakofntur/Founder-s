@@ -39,6 +39,113 @@
   let refresh = null;
   const AI_REFRESH_MS = 2000;
 
+  /*
+   * Lite mode (owner, 2026-12-06: "render the reader view before the page"). A page that starts loading in a Group view
+   * window is stopped straight away: none of its scripts, styles, ads or pictures load. Only its HTML is fetched,
+   * Readability reads it, and the reading view shows just the text and the article's own pictures. Opening the window
+   * as a Page loads the full page (much of it now from the cache) at the line the reading view was on.
+   */
+  let lite = false;
+  const FULL_KEY = "foundry-full";
+
+  /** What the last lite view asked of the full page: {url, anchor}. Kept in the tab's own session storage. */
+  function remembered() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(FULL_KEY) || "null");
+      return saved && saved.url === location.href ? saved : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** Loads the full page, at [anchor] if given. Returns false if it can't be remembered (so lite mode won't loop). */
+  function goFull(anchor) {
+    try {
+      sessionStorage.setItem(FULL_KEY, JSON.stringify({ url: location.href, anchor }));
+      if (!remembered()) {
+        return false;
+      }
+    } catch (e) {
+      return false;
+    }
+    location.reload();
+    return true;
+  }
+
+  function canGoLite() {
+    if (AI_MODE || lite || cover || article !== undefined || document.readyState === "complete" || remembered()) {
+      return false;
+    }
+    try {
+      sessionStorage.setItem(FULL_KEY + "-test", "1");
+      return sessionStorage.getItem(FULL_KEY + "-test") === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function goLite() {
+    lite = true;
+    const parsed = document.readyState !== "loading";
+    window.stop();
+    const startedAt = Date.now();
+    let found = null;
+    let reason = "lite";
+    try {
+      let doc;
+      if (parsed) {
+        doc = document.cloneNode(true);
+      } else {
+        const response = await fetch(location.href, { credentials: "include" });
+        const bytes = await response.arrayBuffer();
+        let html;
+        try {
+          html = new TextDecoder(document.characterSet || "utf-8").decode(bytes);
+        } catch (e) {
+          html = new TextDecoder().decode(bytes);
+        }
+        doc = new DOMParser().parseFromString(html, "text/html");
+        if (!doc.querySelector("base[href]")) {
+          const base = doc.createElement("base");
+          base.href = location.href;
+          doc.head.prepend(base);
+        }
+      }
+      found = new Readability(doc).parse();
+      if (!found) {
+        reason = "lite: Readability found no article";
+      }
+    } catch (e) {
+      reason = "lite error: " + e;
+    }
+    port?.postMessage({ type: "reader-result", reason, ms: Date.now() - startedAt, url: location.href });
+    if (found) {
+      article = found;
+      if (wanted) {
+        show();
+        return;
+      }
+    }
+    // Not an article, or the window was opened meanwhile: the full page, as usual.
+    goFull(null);
+  }
+
+  /** The full page opened from a lite view goes to the line the reading view was on. */
+  const fromLite = remembered();
+  if (fromLite && fromLite.anchor) {
+    const goToAnchor = () => {
+      const same = document.body && findIn(document.body, fromLite.anchor);
+      if (same && !cover) {
+        window.scrollTo(0, window.scrollY + same.getBoundingClientRect().top + offsetIn(same, fromLite.anchor));
+      }
+    };
+    document.addEventListener("DOMContentLoaded", goToAnchor, { once: true });
+    window.addEventListener("load", () => setTimeout(goToAnchor, 100), { once: true });
+    try {
+      sessionStorage.setItem(FULL_KEY, JSON.stringify({ url: location.href, anchor: null }));
+    } catch (e) {}
+  }
+
   /**
    * This script runs as the page starts loading, so it reaches the app early (on a slow phone a heavy page can take
    * a long time to finish); Readability arrives with the page's content (document_end), so wait for both.
@@ -520,7 +627,16 @@
         if (!cover && article === undefined && !AI_MODE) {
           addCurtain();
         }
-        whenReady(() => wanted && show());
+        if (canGoLite()) {
+          goLite();
+        } else if (!lite) {
+          whenReady(() => wanted && show());
+        }
+      } else if (lite) {
+        // Opened as a Page: the reading view stays up until the full page replaces it.
+        if (!goFull(cover ? readerAnchor() : null)) {
+          hide();
+        }
       } else {
         hide();
       }
