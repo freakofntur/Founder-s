@@ -144,7 +144,10 @@ data class FoundrySearchGroup(
         val addedPages = added.filter { it.kind == FoundrySource.Kind.PAGE }
         val addedMedia = added.filter { it.kind != FoundrySource.Kind.PAGE }
         if (!sourcesRead) {
-            return FoundryRows(upper = google + listOf(null, null) + addedPages, lower = ai + asks + addedMedia)
+            return FoundryRows(
+                upper = listOf(MEDIA_WINDOW) + google + listOf(null) + addedPages,
+                lower = ai + asks + addedMedia,
+            )
                 .shownOnce()
         }
 
@@ -153,9 +156,10 @@ data class FoundrySearchGroup(
         // 2026-12-06): as single windows in the lower row they looked good but didn't help. When the answer cites
         // none, Google's own Images and Videos results stand in (see [mediaRows]).
         // No cited pages: the window after U1 says so, instead of leaving a blank space.
-        val sourceSlot: List<FoundryWindow?> = listOf(MEDIA_WINDOW) + pages.ifEmpty { listOf(null) }
+        // U0 is the images and videos (inline, their own rows), U1 Google's results, then the cited pages (owner,
+        // 2026-12-06: the split window sits leftmost, so it doesn't get in the way of swiping the U row).
         return FoundryRows(
-            upper = google + sourceSlot + addedPages,
+            upper = listOf(MEDIA_WINDOW) + google + pages.ifEmpty { listOf(null) } + addedPages,
             lower = ai + asks + addedMedia,
         ).shownOnce()
     }

@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -89,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -97,6 +99,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
@@ -284,7 +289,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
                                     if (window?.role == FoundryWindow.Role.MEDIA) {
-                                        MediaWindow(search.mediaPreview(tabs), isShown, search.query, modifier)
+                                        MediaWindow(search.mediaRows(tabs), isShown, search.query, modifier)
                                     } else {
                                         Window(
                                             window,
@@ -356,28 +361,28 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     /**
-     * U1 while closed: the first image above the first video, each a small live window. A tap anywhere opens U1's
-     * own view; sideways drags still move the row.
+     * U0: the search's images (above) and videos (below) as two small rows of their own, each with its dots. A swipe
+     * that starts on them moves only that inner row; swipes elsewhere move the whole U row (owner, 2026-12-06). Both
+     * open on the answer's first image and video (U0u1, U0l1); Google Images and YouTube's search are one swipe back.
      */
     @Composable
-    private fun MediaWindow(
-        preview: Pair<FoundryWindow?, FoundryWindow?>,
-        isShown: Boolean,
-        query: String,
-        modifier: Modifier,
-    ) {
-        Box(modifier = modifier) {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
-                listOfNotNull(preview.first, preview.second).forEach { w ->
-                    Window(w, isShown, query, Modifier.fillMaxWidth().weight(1f))
+    private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
+        val outer = LocalNestedRows.current
+        val key = remember { Any() }
+        DisposableEffect(outer) { onDispose { outer?.areas?.remove(key) } }
+        Column(
+            modifier = modifier.onGloballyPositioned { outer?.areas?.set(key, it.boundsInRoot()) },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(rows.upper, rows.lower).filter { it.isNotEmpty() }.forEach { windows ->
+                val state = rememberPagerState(initialPage = MEDIA_OPENING.coerceAtMost(windows.size - 1)) { windows.size }
+                KeepOpeningUntilMoved(state, MEDIA_OPENING, windows.size, alreadyMoved = false)
+                val shown by mostlyVisible(state)
+                WindowRow(state = state, pageSize = PageSize.Fill, modifier = Modifier.weight(1f), edge = 0.dp) { i ->
+                    Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize())
                 }
+                RowDots(state = state, count = windows.size, shown = shown)
             }
-            Box(
-                modifier =
-                    Modifier
-                        .matchParentSize()
-                        .pointerInput(Unit) { detectTapGestures(onTap = { showMedia(true) }) },
-            )
         }
     }
 
@@ -452,6 +457,9 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     private companion object {
+        /** U0's rows open on the answer's own first image and video; Google Images and YouTube are one swipe back. */
+        const val MEDIA_OPENING = 1
+
         /** The group whose U1 view was open when the panel left for a Page, so Back reopens it there. */
         var mediaOpenFor: String? = null
 
@@ -685,16 +693,24 @@ private fun WindowRow(
     state: PagerState,
     pageSize: PageSize,
     modifier: Modifier,
+    edge: Dp = EDGE,
     page: @Composable (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val rowDrag = remember(state) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density) }
-    CompositionLocalProvider(LocalRowDrag provides rowDrag) {
+    // Rows inside this row's windows (U0's images and videos) take the swipes that start on them.
+    val inner = remember { NestedRows() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    CompositionLocalProvider(LocalRowDrag provides rowDrag, LocalNestedRows provides inner) {
         HorizontalPager(
             state = state,
-            modifier = modifier.fillMaxWidth().sidewaysSwipes(rowDrag),
-            contentPadding = PaddingValues(horizontal = EDGE),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { origin = it.positionInRoot() }
+                    .sidewaysSwipes(rowDrag) { at -> inner.contains(origin + at) },
+            contentPadding = PaddingValues(horizontal = edge),
             pageSize = pageSize,
             pageSpacing = GAP,
             beyondViewportPageCount = 1,
@@ -706,15 +722,27 @@ private fun WindowRow(
 /** The row a window sits in, so its page frame ([SidewaysSwipeFrame]) can move it. */
 private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
 
+/** Where rows sit inside a row's windows (on screen), so the outer row leaves the swipes that start there alone. */
+private class NestedRows {
+    val areas = mutableStateMapOf<Any, Rect>()
+
+    fun contains(at: Offset) = areas.values.any { it.contains(at) }
+}
+
+/** The [NestedRows] of the row a window sits in. */
+private val LocalNestedRows = compositionLocalOf<NestedRows?> { null }
+
 /**
  * Moves the row by sideways drags on the parts Compose draws (headers, ask cards, placeholders). Live pages are
  * native views whose touches Compose never sees; [SidewaysSwipeFrame] does the same job for them.
  */
-private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag): Modifier =
+private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag, leave: (Offset) -> Boolean = { false }): Modifier =
     pointerInput(rowDrag) {
         val owner = Any()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // A swipe that starts on a row inside one of this row's windows belongs to that inner row.
+            if (leave(down.position)) return@awaitEachGesture
             rowDrag.down()
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)

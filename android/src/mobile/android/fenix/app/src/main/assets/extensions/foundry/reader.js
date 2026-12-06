@@ -59,7 +59,8 @@
     let last = null;
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.data.trim().toLowerCase() === wanted) {
+      // The bubble is the query on its own, not the same word inside the answer's sentences ("A duck is…").
+      if (node.data.trim().toLowerCase() === wanted && node.parentElement && !inSentence(node.parentElement, 1)) {
         last = node.parentElement;
       }
     }
@@ -90,6 +91,7 @@
     if (turn === question || turn.innerText.length < question.textContent.length + 120) {
       return null;
     }
+    question.setAttribute("data-foundry-question", "");
     const copy = turn.cloneNode(true);
     // Names and terms in the answer are buttons too ("Mallard"): keep their words. Source chips (a site icon, "+1")
     // and real controls go.
@@ -104,16 +106,24 @@
     }
     copy.querySelectorAll("svg, form, input, textarea, script, style, noscript").forEach(node => node.remove());
     // Google's own highlight of the key sentence, and its "[Highlight start]" markers for screen readers.
-    copy.querySelectorAll("mark").forEach(node => node.replaceWith(...node.childNodes));
+    // Highlights read as bold, never yellow (owner, 2026-12-06): Google's <mark>s, and any text it colours in
+    // with a background.
+    copy.querySelectorAll("mark").forEach(node => {
+      const bold = document.createElement("b");
+      bold.append(...node.childNodes);
+      node.replaceWith(bold);
+    });
+    for (const node of copy.querySelectorAll('[style*="background"]')) {
+      node.style.removeProperty("background");
+      node.style.removeProperty("background-color");
+      node.style.fontWeight = "bold";
+    }
     const markers = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
     for (let text = markers.nextNode(); text; text = markers.nextNode()) {
       text.data = text.data.replace(/\[Highlight (start|end)\]\s*/gi, "");
     }
-    for (const node of copy.querySelectorAll("*")) {
-      if (node.children.length === 0 && node.textContent.trim().toLowerCase() === query.trim().toLowerCase()) {
-        node.remove();
-      }
-    }
+    // Only the question bubble goes; the same word inside a sentence ("A duck is…") stays.
+    copy.querySelectorAll("[data-foundry-question]").forEach(node => node.remove());
     // Google's labels for screen readers ("Searching", "AI Mode reply for …") are not part of the answer.
     for (const node of copy.querySelectorAll("*")) {
       const text = node.textContent.trim();
@@ -125,6 +135,18 @@
     }
     sourcesToEnd(copy);
     return { title: query, siteName: "Google AI answer", content: copy.innerHTML };
+  }
+
+  /** Whether [el] sits inside running text: one of its nearest few ancestors has clearly more words than it does. */
+  function inSentence(el, levels = 5) {
+    const own = el.textContent.trim().length;
+    let up = el.parentElement;
+    for (let level = 0; up && level < levels; level++, up = up.parentElement) {
+      if (up.textContent.trim().length - own >= 20) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** A short block that is mostly a link or a picture: a source card, chip or thumbnail, not part of the answer. */
@@ -148,9 +170,7 @@
       const kids = [...el.children];
       const strip = kids.length >= 2 && kids.every(isCard);
       // A link inside a sentence (a name, a term) stays where it is; only a link standing on its own moves.
-      const block = el.parentElement?.parentElement || el.parentElement;
-      const around = block ? block.textContent.trim().length - el.textContent.trim().length : 0;
-      const lone = el.matches("a[href]") && !el.closest("p, li") && around < 20 && isCard(el);
+      const lone = el.matches("a[href]") && !el.closest("p, li") && !inSentence(el) && isCard(el);
       if (strip || lone) {
         blocks.push(el);
       }
@@ -232,6 +252,7 @@
     const style = document.createElement("style");
     style.textContent = `
       :host { background: #fff; color: #1d1b20; }
+      mark { background: none; color: inherit; font-weight: bold; }
       @media (prefers-color-scheme: dark) { :host { background: #1d1b20; color: #e6e0e9; } a { color: #a8c7fa; } }
       /* Everything centred, paragraphs too (owner, 2026-12-05). */
       .page { box-sizing: border-box; width: 100%; max-width: 38em; margin: 0 auto; padding: 14px 12px 48px;
