@@ -79,18 +79,36 @@
     // Climb from the question to the biggest block that still holds only this conversation: stop below the block that
     // also holds the "Ask anything" box or Google's tab links (Images, Videos…). Stopping at the first block with
     // some text kept only the answer's first paragraph (owner, 2026-12-06).
-    const outside = 'textarea, input[type="text"], a[href*="udm="], [role="navigation"]';
+    // Google's tab bar is several udm= links together; a single one can be the answer's own "more images" link.
+    const outside = el =>
+      !!el.querySelector('textarea, input[type="text"], [role="navigation"]') ||
+      el.querySelectorAll('a[href*="udm="]').length >= 3;
     let turn = question;
-    while (turn.parentElement && turn.parentElement !== document.body && !turn.parentElement.querySelector(outside)) {
+    while (turn.parentElement && turn.parentElement !== document.body && !outside(turn.parentElement)) {
       turn = turn.parentElement;
     }
     if (turn === question || turn.innerText.length < question.textContent.length + 120) {
       return null;
     }
     const copy = turn.cloneNode(true);
-    copy
-      .querySelectorAll('button, [role="button"], svg, form, input, textarea, script, style, noscript')
-      .forEach(node => node.remove());
+    // Names and terms in the answer are buttons too ("Mallard"): keep their words. Source chips (a site icon, "+1")
+    // and real controls go.
+    for (const node of copy.querySelectorAll('button, [role="button"]')) {
+      const words = node.textContent.trim();
+      const chip = node.querySelector("img, svg") || /\+\d+$/.test(words) || words.length === 0 || words.length > 80;
+      if (chip) {
+        node.remove();
+      } else {
+        node.replaceWith(document.createTextNode(node.textContent));
+      }
+    }
+    copy.querySelectorAll("svg, form, input, textarea, script, style, noscript").forEach(node => node.remove());
+    // Google's own highlight of the key sentence, and its "[Highlight start]" markers for screen readers.
+    copy.querySelectorAll("mark").forEach(node => node.replaceWith(...node.childNodes));
+    const markers = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+    for (let text = markers.nextNode(); text; text = markers.nextNode()) {
+      text.data = text.data.replace(/\[Highlight (start|end)\]\s*/gi, "");
+    }
     for (const node of copy.querySelectorAll("*")) {
       if (node.children.length === 0 && node.textContent.trim().toLowerCase() === query.trim().toLowerCase()) {
         node.remove();

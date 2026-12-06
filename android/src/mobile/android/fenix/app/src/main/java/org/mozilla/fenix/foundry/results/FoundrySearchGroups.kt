@@ -261,6 +261,11 @@ object FoundrySearchGroups {
     /** The most cited sources kept per search. */
     private const val MAX_SOURCES = 16
 
+    /** How many of the answer's images and videos a search keeps (U1), apart from its pages. */
+    private const val MAX_MEDIA = 16
+
+    private fun FoundryWindow.isPage() = kind == FoundrySource.Kind.PAGE
+
     /** How long to wait for Google's AI answer before showing the group without sources. */
     private const val GIVE_UP_MS = 45_000L
 
@@ -511,13 +516,19 @@ object FoundrySearchGroups {
     private fun addSources(context: Context, groupId: String, sources: List<FoundrySource>) {
         update(context, groupId) { group ->
             val known = group.windows.mapTo(HashSet()) { it.key }
-            val existing = group.windows.count { it.role == FoundryWindow.Role.SOURCE }
-            val added =
+            val new =
                 sources
                     .map { FoundryWindow("src:${it.url}", FoundryWindow.Role.SOURCE, it.url, it.title, it.kind) }
                     .filter { it.key !in known }
                     .distinctBy { it.key }
-                    .take((MAX_SOURCES - existing).coerceAtLeast(0))
+            // Pages and media have separate limits, so a long list of pages (and the pictures Google pairs with them)
+            // can't crowd out the videos listed after them (owner, 2026-12-06: a duck video went missing at #18).
+            fun room(isPage: Boolean, limit: Int) =
+                (limit - group.windows.count { it.role == FoundryWindow.Role.SOURCE && it.isPage() == isPage })
+                    .coerceAtLeast(0)
+            val added =
+                new.filter { it.isPage() }.take(room(isPage = true, MAX_SOURCES)) +
+                    new.filterNot { it.isPage() }.take(room(isPage = false, MAX_MEDIA))
             if (added.isEmpty() && group.sourcesRead) return@update group
             group.copy(windows = group.windows + added, sourcesRead = true)
         }

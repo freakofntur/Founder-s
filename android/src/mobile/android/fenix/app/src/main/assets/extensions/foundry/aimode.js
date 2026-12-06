@@ -14,7 +14,9 @@
   }
   window.foundryAiModeRunning = true;
   const params = new URLSearchParams(location.search);
-  if (params.get("foundry") === "u1") {
+  // Any Google Images page (U1u0, even if Google dropped our marker on a redirect) gets the compact view; it only
+  // shows in small windows, so a full page is unchanged.
+  if (params.get("foundry") === "u1" || params.get("udm") === "2") {
     fitResults();
     return;
   }
@@ -161,13 +163,18 @@
    * Tires clip was linked in the answer but never reached U1). They come after the cited sources.
    */
   function answerVideos() {
-    const html = document.body.innerHTML;
-    const at = query ? html.toLowerCase().lastIndexOf(query.trim().toLowerCase()) : -1;
-    if (at < 0) {
+    // Everything after the question bubble. (Finding the query's last mention instead started too late for short
+    // queries like "duck", which the answer repeats, and missed the video cards at the end.)
+    const bubble = questionBubble();
+    if (!bubble || !document.body.lastChild) {
       return [];
     }
-    const text = html
-      .slice(at)
+    const range = document.createRange();
+    range.setStartAfter(bubble);
+    range.setEndAfter(document.body.lastChild);
+    const holder = document.createElement("div");
+    holder.append(range.cloneContents());
+    const text = holder.innerHTML
       .replace(/\\u003d/gi, "=")
       .replace(/\\u0026/gi, "&")
       .replace(/\\\//g, "/")
@@ -189,32 +196,74 @@
   }
 
   /**
-   * U1u0, Google Images (marked foundry=u1 by the app), as a reading-style view in small windows: everything above
-   * the first result (logo, search box, tabs, chips) is marked, and tidy.js hides it while the window is small, so
-   * the full page keeps it (owner, 2026-12-06: "make sure u1u0 is in reader mode in preview").
+   * U1u0, Google Images, as a reading view in small windows (owner, 2026-12-06: Chrome's reader mode handles Google
+   * Images, so should we): the result pictures in a centred two-column grid under the query, on the reader's dark
+   * background. It covers the page only while the window is small; the full page is Google's own.
    */
   function fitResults() {
-    function fit() {
+    let cover = null;
+    let grid = null;
+    const seen = new Set();
+
+    function build() {
+      cover = document.createElement("foundry-images");
+      const root = cover.attachShadow({ mode: "closed" });
+      const style = document.createElement("style");
+      style.textContent = `
+        :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; display: block;
+                background: #1c1b22; color: #fbfbfe; overflow-y: auto; font: 16px/1.4 sans-serif; }
+        @media (min-height: 561px) { :host { display: none; } }
+        h1 { font-size: 20px; text-align: center; margin: 14px 12px 4px; }
+        .site { text-align: center; color: #9e9ea6; font-size: 13px; margin-bottom: 10px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 8px 12px; }
+        figure { margin: 0; text-align: center; }
+        img { width: 100%; border-radius: 8px; display: block; background: #2b2a33; }
+        figcaption { font-size: 12px; color: #cfcfd8; margin-top: 2px; overflow: hidden; text-overflow: ellipsis;
+                     white-space: nowrap; }
+      `;
+      const title = document.createElement("h1");
+      title.textContent = params.get("q") || "";
+      const site = document.createElement("div");
+      site.className = "site";
+      site.textContent = "Google Images";
+      grid = document.createElement("div");
+      grid.className = "grid";
+      root.append(style, title, site, grid);
+      document.documentElement.append(cover);
+    }
+
+    /** Adds result pictures that have loaded since the last look (the page fills in as it scrolls and loads). */
+    function fill() {
       if (!document.body) {
         return;
       }
-      const first = [...document.images].find(img => img.clientWidth >= 60 && img.clientHeight >= 40);
-      if (!first) {
-        return;
-      }
-      for (let node = first; node && node !== document.body; node = node.parentElement) {
-        for (let before = node.previousElementSibling; before; before = before.previousElementSibling) {
-          if (!before.matches("script, style, link, meta")) {
-            before.setAttribute("data-foundry-compact", "");
-          }
+      for (const img of document.images) {
+        const src = img.currentSrc || img.src;
+        // Results are big on screen; the chips above them ("Cute", "Drawing") and logos are small.
+        if (!src || seen.has(src) || img.clientWidth < 90 || img.clientHeight < 60) {
+          continue;
         }
-      }
-      if (window.innerHeight <= 560) {
-        window.scrollTo(0, 0);
+        if (img.closest('header, [role="banner"], [role="navigation"]')) {
+          continue;
+        }
+        seen.add(src);
+        if (!cover) {
+          build();
+        }
+        const figure = document.createElement("figure");
+        const picture = document.createElement("img");
+        picture.src = src;
+        picture.alt = img.alt || "";
+        const caption = document.createElement("figcaption");
+        caption.textContent = img.alt || "";
+        figure.append(picture, caption);
+        grid.append(figure);
       }
     }
-    for (const delay of [500, 1500, 3500, 7000]) {
-      setTimeout(fit, delay);
+
+    // Results arrive late on a phone: keep looking for 25 s as the page fills in.
+    for (const delay of [500, 1500, 3000, 5000, 8000, 12000, 18000, 25000]) {
+      setTimeout(fill, delay);
     }
   }
 
@@ -245,12 +294,14 @@
       }
       url.hash = "";
       mobileYouTube(url);
-      const key = url.href;
+      // One YouTube video, one window: a Short and the same video's watch link count once.
+      const youtubeId = /(?:\/shorts\/|[?&]v=)([\w-]{11})/.exec(url.href);
+      const key = /(^|\.)youtube\.com$/.test(url.hostname) && youtubeId ? "yt:" + youtubeId[1] : url.href;
       if (seen.has(key)) {
         continue;
       }
       seen.add(key);
-      sources.push({ url: key, title, kind: kindOf(url), via });
+      sources.push({ url: url.href, title, kind: kindOf(url), via });
     }
     return sources;
   }
