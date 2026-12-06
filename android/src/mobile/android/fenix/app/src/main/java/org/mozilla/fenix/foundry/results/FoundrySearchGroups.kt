@@ -170,10 +170,10 @@ data class FoundrySearchGroup(
                     !it.key.startsWith(FALLBACK) &&
                     (live == null || it.tabId == null || live.holds(it.tabId))
             }
-        // The answer's own images and videos come first ("always prioritise the AI results"); a row the answer left
-        // empty gets Google Images or YouTube's video results, so U1 always has both (owner, 2026-12-06).
-        val images = media.filter { it.kind == FoundrySource.Kind.IMAGE }.ifEmpty { listOf(fallback(IMAGES)) }
-        val videos = media.filter { it.kind == FoundrySource.Kind.VIDEO }.ifEmpty { listOf(fallback(VIDEOS)) }
+        // U1u0 is always Google Images and U1l0 always YouTube's video search; the answer's own images and videos
+        // follow, in the answer's order (owner, 2026-12-06).
+        val images = listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }
+        val videos = listOf(fallback(VIDEOS)) + media.filter { it.kind == FoundrySource.Kind.VIDEO }
         return FoundryRows(images, videos)
     }
 
@@ -198,7 +198,7 @@ data class FoundrySearchGroup(
         )
     }
 
-    /** The first image and the first video, shown stacked in U1 while it is closed. */
+    /** U1 while closed: Google Images above YouTube's video search. */
     fun mediaPreview(live: FoundryGroupTabs? = null): Pair<FoundryWindow?, FoundryWindow?> {
         val rows = mediaRows(live)
         return rows.upper.first() to rows.lower.first()

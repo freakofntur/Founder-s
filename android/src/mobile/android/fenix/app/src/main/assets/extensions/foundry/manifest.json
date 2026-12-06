@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "2.18",
+  "version": "2.20",
   "content_scripts": [
     {
       "matches": [
@@ -24,6 +24,16 @@
       ],
       "js": [
         "reader.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "tidy.js"
       ],
       "run_at": "document_start"
     },

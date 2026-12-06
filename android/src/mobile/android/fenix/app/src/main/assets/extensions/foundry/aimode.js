@@ -189,28 +189,31 @@
   }
 
   /**
-   * U1's stand-in Google Images or Videos results (marked foundry=u1 by the app): hide Google's header and bring the
-   * first results to the top, so the small window shows pictures, not the search box (owner, 2026-12-06).
+   * U1u0, Google Images (marked foundry=u1 by the app), as a reading-style view in small windows: everything above
+   * the first result (logo, search box, tabs, chips) is marked, and tidy.js hides it while the window is small, so
+   * the full page keeps it (owner, 2026-12-06: "make sure u1u0 is in reader mode in preview").
    */
   function fitResults() {
-    let userScrolled = false;
-    window.addEventListener("touchstart", () => (userScrolled = true), { once: true, passive: true });
     function fit() {
-      if (userScrolled || !document.body) {
+      if (!document.body) {
         return;
       }
-      for (const el of document.body.querySelectorAll("*")) {
-        const style = getComputedStyle(el);
-        if ((style.position === "fixed" || style.position === "sticky") && el.getBoundingClientRect().top <= 1) {
-          el.style.setProperty("display", "none", "important");
+      const first = [...document.images].find(img => img.clientWidth >= 60 && img.clientHeight >= 40);
+      if (!first) {
+        return;
+      }
+      for (let node = first; node && node !== document.body; node = node.parentElement) {
+        for (let before = node.previousElementSibling; before; before = before.previousElementSibling) {
+          if (!before.matches("script, style, link, meta")) {
+            before.setAttribute("data-foundry-compact", "");
+          }
         }
       }
-      const first = [...document.images].find(img => img.clientWidth >= 80 && img.getBoundingClientRect().top > 0);
-      if (first) {
-        window.scrollTo(0, window.scrollY + first.getBoundingClientRect().top - 4);
+      if (window.innerHeight <= 560) {
+        window.scrollTo(0, 0);
       }
     }
-    for (const delay of [800, 2500, 5000]) {
+    for (const delay of [500, 1500, 3500, 7000]) {
       setTimeout(fit, delay);
     }
   }
