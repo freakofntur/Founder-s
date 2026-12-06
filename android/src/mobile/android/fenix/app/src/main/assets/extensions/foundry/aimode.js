@@ -104,9 +104,25 @@
     }
     // The cards at the end of the answer (the swipeable strip) link only through Google's own redirect,
     // "/goto?url=…", which hides the real address. Kept here and followed once (see [resolveGoto]).
+    // A card's title is the first plain words in its data (the data starts with an id, then the title).
+    let cardTitle = "";
+    for (const match of text.matchAll(/"([^"]{6,160})"/g)) {
+      const words = match[1];
+      if (/\s/.test(words) && !/^https?:|^\/|^[\w-]{20,}$/.test(words)) {
+        try {
+          cardTitle = JSON.parse('"' + words + '"').replace(/&#39;/g, "'");
+        } catch (e) {}
+        break;
+      }
+    }
     for (const match of text.matchAll(/"(\/goto\?url[^"]+)"/g)) {
       try {
-        into.push({ href: location.origin + JSON.parse('"' + match[1] + '"'), title: "", via: via + "-card", goto: true });
+        into.push({
+          href: location.origin + JSON.parse('"' + match[1] + '"'),
+          title: cardTitle,
+          via: via + "-card",
+          goto: true,
+        });
       } catch (e) {}
     }
   }
@@ -351,13 +367,19 @@
   function labelledCards() {
     const bubble = questionBubble();
     const cards = [];
-    for (const anchor of document.querySelectorAll('a[aria-label*=", "]')) {
+    // Any labelled element, not only links: some cards are buttons or blocks with the link inside or around them.
+    for (const anchor of document.querySelectorAll('[aria-label*=", "]')) {
       if (!inAnswer(anchor, bubble)) {
         continue;
       }
       const label = anchor.getAttribute("aria-label") || "";
-      const raw = anchor.getAttribute("href") || "";
-      if (!raw) {
+      const link = anchor.matches("a[href]") ? anchor : anchor.closest("a[href]") || anchor.querySelector("a[href]");
+      const raw =
+        (link && link.getAttribute("href")) ||
+        anchor.getAttribute("data-href") ||
+        anchor.getAttribute("data-url") ||
+        "";
+      if (!raw || raw.startsWith("#") || raw.startsWith("javascript")) {
         continue;
       }
       const viaGoogle = raw.startsWith("/goto") || raw.startsWith("/url");
@@ -377,6 +399,8 @@
     const sources = [];
     /** How often the answer cites each address, to put the pages it leans on most first (U2, U3…). */
     const cited = new Map();
+    const labelled = new Set();
+    const titles = new Map();
     const all = addressesInOrder();
     for (const { href: given, title, via, goto, video } of all) {
       const raw = goto ? resolveGoto(given) : given;
@@ -399,6 +423,12 @@
       if (via === "citation") {
         cited.set(key, (cited.get(key) || 0) + 1);
       }
+      if (via === "label") {
+        labelled.add(key);
+      }
+      if (title && !titles.has(key)) {
+        titles.set(key, title);
+      }
       if (seen.has(key)) {
         continue;
       }
@@ -410,7 +440,9 @@
     const order = new Map(pages.map((source, index) => [source, index]));
     pages.sort((a, b) => weight(b) - weight(a) || order.get(a) - order.get(b));
     let next = 0;
-    return sources.map(source => (source.kind === "page" ? pages[next++] : source)).map(({ key, ...rest }) => rest);
+    return sources
+      .map(source => (source.kind === "page" ? pages[next++] : source))
+      .map(({ key, ...rest }) => ({ ...rest, title: titles.get(key) || rest.title, labelled: labelled.has(key) }));
   }
 
   let lastCount = -1;

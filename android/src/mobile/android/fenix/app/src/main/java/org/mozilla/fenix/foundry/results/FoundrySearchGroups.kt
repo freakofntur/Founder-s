@@ -51,6 +51,8 @@ data class FoundryWindow(
     val title: String,
     val kind: FoundrySource.Kind = FoundrySource.Kind.PAGE,
     val tabId: String? = null,
+    /** See [FoundrySource.labelled]. */
+    val labelled: Boolean = false,
 ) {
     /**
      * What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group.
@@ -173,7 +175,9 @@ data class FoundrySearchGroup(
         // U1u0 is always Google Images and U1l0 always YouTube's video search; the answer's own images and videos
         // follow, in the answer's order (owner, 2026-12-06).
         val images = listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }
-        val videos = listOf(fallback(VIDEOS)) + media.filter { it.kind == FoundrySource.Kind.VIDEO }
+        // Videos the answer's labels name come right after U1l0, then the rest (owner, 2026-12-06).
+        val allVideos = media.filter { it.kind == FoundrySource.Kind.VIDEO }
+        val videos = listOf(fallback(VIDEOS)) + allVideos.filter { it.labelled } + allVideos.filterNot { it.labelled }
         return FoundryRows(images, videos)
     }
 
@@ -518,7 +522,16 @@ object FoundrySearchGroups {
             val known = group.windows.mapTo(HashSet()) { it.key }
             val new =
                 sources
-                    .map { FoundryWindow("src:${it.url}", FoundryWindow.Role.SOURCE, it.url, it.title, it.kind) }
+                    .map {
+                        FoundryWindow(
+                            "src:${it.url}",
+                            FoundryWindow.Role.SOURCE,
+                            it.url,
+                            it.title,
+                            it.kind,
+                            labelled = it.labelled,
+                        )
+                    }
                     .filter { it.key !in known }
                     .distinctBy { it.key }
             // Pages and media have separate limits, so a long list of pages (and the pictures Google pairs with them)
@@ -529,8 +542,20 @@ object FoundrySearchGroups {
             val added =
                 new.filter { it.isPage() }.take(room(isPage = true, MAX_SOURCES)) +
                     new.filterNot { it.isPage() }.take(room(isPage = false, MAX_MEDIA))
-            if (added.isEmpty() && group.sourcesRead) return@update group
-            group.copy(windows = group.windows + added, sourcesRead = true)
+            // A source already placed (say, from a citation) may turn out later to be a labelled card: keep that, and
+            // its title, so it moves up in U1's video row.
+            val updated =
+                group.windows.map { w ->
+                    val seen = sources.firstOrNull { "src:${it.url}" == w.key }
+                    when {
+                        seen == null -> w
+                        seen.labelled && !w.labelled -> w.copy(labelled = true, title = w.title.ifBlank { seen.title })
+                        w.title.isBlank() && seen.title.isNotBlank() -> w.copy(title = seen.title)
+                        else -> w
+                    }
+                }
+            if (added.isEmpty() && group.sourcesRead && updated == group.windows) return@update group
+            group.copy(windows = updated + added, sourcesRead = true)
         }
     }
 
@@ -655,6 +680,7 @@ object FoundrySearchGroups {
                                     .put("title", w.title)
                                     .put("kind", w.kind.name)
                                     .put("tabId", w.tabId ?: JSONObject.NULL)
+                                    .put("labelled", w.labelled)
                             },
                         ),
                     )
@@ -681,6 +707,7 @@ object FoundrySearchGroups {
                             title = w.getString("title"),
                             kind = FoundrySource.Kind.valueOf(w.getString("kind")),
                             tabId = if (w.isNull("tabId")) null else w.getString("tabId"),
+                            labelled = w.optBoolean("labelled"),
                         )
                     },
             )

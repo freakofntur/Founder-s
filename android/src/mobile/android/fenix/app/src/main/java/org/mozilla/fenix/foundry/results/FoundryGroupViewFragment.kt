@@ -894,6 +894,23 @@ private fun WindowCard(
                     Badge(window = window, size = FAVICON_SIZE)
                 }
             }
+            // A video's own title, when the answer gave one: its thumbnail often says something else (owner,
+            // 2026-12-06: "5 Things You Didn't Know About Ducks!" showed as "CAN'T FLY FOR WEEKS").
+            if (window?.kind == FoundrySource.Kind.VIDEO && window.title.isNotBlank()) {
+                Text(
+                    text = window.title,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (tabId != null) {
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
                     DropdownMenuItem(

@@ -22,7 +22,11 @@ import java.util.WeakHashMap
  *
  * @param kind Videos and images go in the lower (landscape) row; pages fill the upper row.
  */
-data class FoundrySource(val url: String, val title: String, val kind: Kind) {
+/**
+ * @param labelled Found by the answer's spoken labels ("title, video, watch on YouTube"): such videos come first in U1's
+ *   video row, right after the YouTube search (owner, 2026-12-06).
+ */
+data class FoundrySource(val url: String, val title: String, val kind: Kind, val labelled: Boolean = false) {
     /** What a source is, read from its address. */
     enum class Kind { PAGE, VIDEO, IMAGE }
 
@@ -161,7 +165,7 @@ object FoundryAiMode {
                     "image" -> FoundrySource.Kind.IMAGE
                     else -> FoundrySource.Kind.PAGE
                 }
-            FoundrySource(url = url, title = item.optString("title"), kind = kind)
+            FoundrySource(url = url, title = item.optString("title"), kind = kind, labelled = item.optBoolean("labelled"))
         }.also { Log.i(LOG_TAG, "AI Mode cited ${it.size} $via: ${it.joinToString { s -> "${s.kind} ${s.url}" }}") }
     }
 }
