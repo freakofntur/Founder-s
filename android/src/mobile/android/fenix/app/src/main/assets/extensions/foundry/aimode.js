@@ -102,6 +102,13 @@
         into.push({ href: JSON.parse('"' + match[1] + '"'), title: "", via });
       } catch (e) {}
     }
+    // The cards at the end of the answer (the swipeable strip) link only through Google's own redirect,
+    // "/goto?url=…", which hides the real address. Kept here and followed once (see [resolveGoto]).
+    for (const match of text.matchAll(/"(\/goto\?url[^"]+)"/g)) {
+      try {
+        into.push({ href: location.origin + JSON.parse('"' + match[1] + '"'), title: "", via: via + "-card", goto: true });
+      } catch (e) {}
+    }
   }
 
   /**
@@ -280,10 +287,70 @@
     }
   }
 
+  /** Where each "/goto" card link really leads, once followed; null while still being followed. */
+  const gotoTargets = new Map();
+
+  /**
+   * Follows one of Google's "/goto" card links in the background to learn the real address (owner, 2026-12-06:
+   * "5 Things You Didn't Know About Ducks!" sat in the answer's end strip behind such a link and never reached U1).
+   * The extension may read across sites, so the final address after the redirects is visible.
+   */
+  function resolveGoto(href) {
+    if (gotoTargets.has(href)) {
+      return gotoTargets.get(href);
+    }
+    gotoTargets.set(href, null);
+    // The "/goto" page answers 200 with a tiny page that jumps on by script or meta refresh, so read its text and
+    // take the first address in it that isn't Google's own.
+    fetch(href, { credentials: "include" })
+      .then(response => {
+        // Usually Google forwards straight to the real page: its address is where the request ended.
+        try {
+          const landed = new URL(response.url);
+          if (!isGoogleHost(landed.hostname)) {
+            gotoTargets.set(href, landed.href);
+            return null;
+          }
+        } catch (e) {}
+        return response.text();
+      })
+      .then(text => {
+        if (text === null) {
+          return;
+        }
+        const clean = text
+          .replace(/\\x3d/gi, "=")
+          .replace(/\\x26/gi, "&")
+          .replace(/\\u003d/gi, "=")
+          .replace(/\\u0026/gi, "&")
+          .replace(/\\\//g, "/")
+          .replace(/&amp;/g, "&");
+        let found = "";
+        for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
+          try {
+            const url = new URL(match[0]);
+            if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
+              found = url.href;
+              break;
+            }
+          } catch (e) {}
+        }
+        gotoTargets.set(href, found);
+      })
+      .catch(e => {
+        gotoTargets.set(href, "");
+      });
+    return null;
+  }
+
   function collect() {
     const seen = new Set();
     const sources = [];
-    for (const { href: raw, title, via } of addressesInOrder()) {
+    for (const { href: given, title, via, goto } of addressesInOrder()) {
+      const raw = goto ? resolveGoto(given) : given;
+      if (!raw) {
+        continue;
+      }
       const href = unwrap(raw);
       if (!href || !/^https?:/.test(href)) {
         continue;
@@ -377,6 +444,29 @@
     }
   }
 
+  let revealed = false;
+
+  /**
+   * Scrolls to the end of the page and walks every sideways strip after the question one screen at a time, so lazily
+   * built cards get built (owner, 2026-12-06: a video in the end strip never reached U1 on the phone).
+   */
+  function revealEnd() {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const bubble = questionBubble();
+    for (const el of document.body.querySelectorAll("*")) {
+      if (el.scrollWidth <= el.clientWidth + 20 || el.clientWidth === 0) {
+        continue;
+      }
+      const overflow = getComputedStyle(el).overflowX;
+      if ((overflow !== "auto" && overflow !== "scroll") || !inAnswer(el, bubble)) {
+        continue;
+      }
+      for (let step = 1; step <= 8; step++) {
+        setTimeout(() => (el.scrollLeft += el.clientWidth), step * 300);
+      }
+    }
+  }
+
   function send(sources, done) {
     sentCount = sources.length;
     browser.runtime.sendNativeMessage("foundry", { type: "aimode-sources", query, sources, done });
@@ -393,6 +483,15 @@
     lastCount = sources.length;
     const finished = sources.length > 0 && stillTicks >= STILL_TICKS;
     const timedOut = Date.now() - started >= GIVE_UP_MS;
+    if (finished && !revealed) {
+      // Before the last word: bring the end of the answer into view, so the cards Google only builds when seen
+      // (the swipeable strip of recommended pages and videos) exist, then keep reading until the list holds still.
+      revealed = true;
+      revealEnd();
+      stillTicks = 0;
+      setTimeout(tick, TICK_MS);
+      return;
+    }
     if (finished || timedOut) {
       send(sources, true);
       scrollToAnswer();
