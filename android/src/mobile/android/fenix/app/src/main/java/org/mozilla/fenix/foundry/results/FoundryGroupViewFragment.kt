@@ -950,9 +950,18 @@ private fun WindowCard(
             }
             // A video's own title, when the answer gave one: its thumbnail often says something else (owner,
             // 2026-12-06: "5 Things You Didn't Know About Ducks!" showed as "CAN'T FLY FOR WEEKS").
-            if (window?.kind == FoundrySource.Kind.VIDEO && window.title.isNotBlank()) {
+            // Without a title from the answer, the video page's own title (owner, 2026-12-06: a Cuddle Buddies video
+            // had none and its thumbnail text was unreadable).
+            val pageTitle = rememberTabTitle(window?.tabId)
+            // The video page's own title by default (owner, 2026-12-06), the answer's title until the page has one.
+            val caption =
+                pageTitle?.removeSuffix(" - YouTube")?.takeIf { it.isNotBlank() && !it.startsWith("http") }
+                    ?: window?.title?.takeIf { it.isNotBlank() }
+            if (window?.kind == FoundrySource.Kind.VIDEO && caption != null && window.role == FoundryWindow.Role.SOURCE &&
+                !window.key.startsWith("fallback:")
+            ) {
                 Text(
-                    text = window.title,
+                    text = caption,
                     modifier =
                         Modifier
                             .align(Alignment.BottomStart)
@@ -1278,6 +1287,21 @@ private fun rememberTabUrl(tabId: String): String? {
             .collect { value = it }
     }
     return url
+}
+
+/** The title of a window's tab once its page has one. */
+@Composable
+private fun rememberTabTitle(tabId: String?): String? {
+    val context = LocalContext.current
+    val title by produceState<String?>(initialValue = null, tabId) {
+        if (tabId == null) return@produceState
+        context.components.core.store
+            .flow()
+            .map { it.findTab(tabId)?.content?.title }
+            .distinctUntilChanged()
+            .collect { value = it }
+    }
+    return title
 }
 
 /** The site icon of a window's tab once the page has given one, so plain tabs show their site, not a letter. */

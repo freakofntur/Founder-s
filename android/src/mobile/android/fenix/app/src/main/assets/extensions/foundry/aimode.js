@@ -59,8 +59,8 @@
       host === "youtu.be" ||
       host === "vimeo.com" ||
       (host === "tiktok.com" && path.includes("/video/")) ||
-      // Instagram posts and reels are pictures or clips: media for U1, not pages (owner, 2026-12-06).
-      (host === "instagram.com" && /^\/(p|reels?|tv)\//.test(path)) ||
+      // Instagram reels are clips; a post is a picture (U0u) unless its card says ", video" (owner, 2026-12-06).
+      (host === "instagram.com" && /^\/(reels?|tv)\//.test(path)) ||
       (host === "facebook.com" && /^\/(reel|watch|[^/]+\/videos)\b/.test(path))
     ) {
       return "video";
@@ -170,64 +170,11 @@
         video: /,\s*video\b/i.test(anchor.getAttribute("aria-label") || ""),
       });
     }
-    return shownVideos().concat(citations, list, labelledCards(), answerVideos(), links);
+    // Only what the answer cites: its data, its cards and its links (owner, 2026-12-06: nothing forced by a scan).
+    return citations.concat(list, labelledCards(), links);
   }
 
-  /**
-   * The videos the answer actually shows, read from their YouTube thumbnails after the question bubble. Google's
-   * data also lists videos it doesn't show; the ones on screen come first (owner, 2026-12-06: "always prioritise
-   * the AI results").
-   */
-  function shownVideos() {
-    const bubble = questionBubble();
-    const videos = [];
-    for (const img of document.querySelectorAll("img")) {
-      const src = img.currentSrc || img.getAttribute("src") || img.getAttribute("data-src") || "";
-      const id = /ytimg\.com\/vi(?:_webp)?\/([\w-]{11})\//.exec(src);
-      if (id && inAnswer(img, bubble)) {
-        videos.push({ href: "https://www.youtube.com/watch?v=" + id[1], title: "", via: "shown" });
-      }
-    }
-    return videos;
-  }
 
-  /**
-   * Every video address anywhere in the answer (its links, attributes and data, after the question bubble), for
-   * videos the answer links to without citing them, like a clip in a list of links (owner, 2026-12-06: Shane Gillis's
-   * Tires clip was linked in the answer but never reached U1). They come after the cited sources.
-   */
-  function answerVideos() {
-    // Everything after the question bubble. (Finding the query's last mention instead started too late for short
-    // queries like "duck", which the answer repeats, and missed the video cards at the end.)
-    const bubble = questionBubble();
-    if (!bubble || !document.body.lastChild) {
-      return [];
-    }
-    const range = document.createRange();
-    range.setStartAfter(bubble);
-    range.setEndAfter(document.body.lastChild);
-    const holder = document.createElement("div");
-    holder.append(range.cloneContents());
-    const text = holder.innerHTML
-      .replace(/\\u003d/gi, "=")
-      .replace(/\\u0026/gi, "&")
-      .replace(/\\\//g, "/")
-      .replace(/&amp;/g, "&");
-    const videos = [];
-    const youtube = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/g;
-    for (const match of text.matchAll(youtube)) {
-      videos.push({ href: "https://www.youtube.com/watch?v=" + match[1], title: "", via: "answer" });
-    }
-    const social = /https?:\/\/(?:www\.|m\.)?(?:tiktok|instagram|facebook)\.com\/[^\s"'<>\\]+/g;
-    for (const match of text.matchAll(social)) {
-      try {
-        if (kindOf(new URL(match[0])) === "video") {
-          videos.push({ href: match[0], title: "", via: "answer" });
-        }
-      } catch (e) {}
-    }
-    return videos;
-  }
 
   /**
    * U1u0, Google Images, as a reading view in small windows (owner, 2026-12-06: Chrome's reader mode handles Google
@@ -238,6 +185,8 @@
     let cover = null;
     let grid = null;
     const seen = new Set();
+    /** Each picture in the reading view, by the result it came from, to keep the place when switching views. */
+    const sourceOf = new Map();
 
     function build() {
       cover = document.createElement("foundry-images");
@@ -245,14 +194,18 @@
       const style = document.createElement("style");
       style.textContent = `
         :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; display: block;
-                background: #1c1b22; color: #fbfbfe; overflow-y: auto; font: 16px/1.4 sans-serif; }
+                background: #1c1b22; color: #fbfbfe; overflow-y: auto; font: 16px/1.4 sans-serif;
+                scroll-behavior: smooth; }
         @media (min-height: 561px) { :host { display: none; } }
-        h1 { font-size: 20px; text-align: center; margin: 14px 12px 4px; }
+        h1 { font-size: 20px; text-align: center; margin: 14px 12px 2px; }
         .site { text-align: center; color: #9e9ea6; font-size: 13px; margin-bottom: 10px; }
-        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 8px 12px; }
-        figure { margin: 0; text-align: center; }
-        img { width: 100%; border-radius: 8px; display: block; background: #2b2a33; }
-        figcaption { font-size: 12px; color: #cfcfd8; margin-top: 2px; overflow: hidden; text-overflow: ellipsis;
+        /* Two staggered columns: every picture keeps its own shape (owner, 2026-12-06: no stretching). */
+        .grid { columns: 2; column-gap: 8px; padding: 0 8px 16px; }
+        figure { break-inside: avoid; margin: 0 0 8px; text-align: center; }
+        img { width: 100%; height: auto; display: block; margin: 0 auto; border-radius: 10px;
+              background: #2b2a33; opacity: 0; transition: opacity 250ms ease-out; }
+        img.ready { opacity: 1; }
+        figcaption { font-size: 11px; color: #b8b8c2; margin-top: 3px; overflow: hidden; text-overflow: ellipsis;
                      white-space: nowrap; }
       `;
       const title = document.createElement("h1");
@@ -274,7 +227,7 @@
       for (const img of document.images) {
         const src = img.currentSrc || img.src;
         // Results are big on screen; the chips above them ("Cute", "Drawing") and logos are small.
-        if (!src || seen.has(src) || img.clientWidth < 90 || img.clientHeight < 60) {
+        if (!src || seen.has(src) || img.clientWidth < 90 || img.clientHeight < 60 || !img.naturalWidth) {
           continue;
         }
         if (img.closest('header, [role="banner"], [role="navigation"]')) {
@@ -286,14 +239,45 @@
         }
         const figure = document.createElement("figure");
         const picture = document.createElement("img");
-        picture.src = src;
+        // Never blown up past twice its own size: small thumbnails stay sharp instead of stretched.
+        picture.style.maxWidth = img.naturalWidth * 2 + "px";
+        picture.style.aspectRatio = img.naturalWidth + " / " + img.naturalHeight;
         picture.alt = img.alt || "";
+        picture.addEventListener("load", () => picture.classList.add("ready"), { once: true });
+        picture.src = src;
         const caption = document.createElement("figcaption");
         caption.textContent = img.alt || "";
         figure.append(picture, caption);
         grid.append(figure);
+        sourceOf.set(figure, img);
       }
     }
+
+    // Keep the place between the reading view and the full page (owner, 2026-12-06): opening the page lands on the
+    // picture last looked at, and coming back to the window shows the result the page was at.
+    let small = window.innerHeight <= 560;
+    window.addEventListener("resize", () => {
+      const nowSmall = window.innerHeight <= 560;
+      if (!cover || nowSmall === small) {
+        small = nowSmall;
+        return;
+      }
+      small = nowSmall;
+      const figures = [...sourceOf.keys()];
+      if (!nowSmall) {
+        const top = cover.getBoundingClientRect().top;
+        const first = figures.find(figure => figure.getBoundingClientRect().bottom > top + 20);
+        if (first && cover.scrollTop > 20) {
+          sourceOf.get(first).scrollIntoView({ block: "start" });
+        }
+      } else {
+        const first = figures.find(figure => sourceOf.get(figure).getBoundingClientRect().bottom > 20);
+        if (first && window.scrollY > 20) {
+          cover.style.scrollBehavior = "auto";
+          cover.scrollTop = first.offsetTop - 8;
+        }
+      }
+    });
 
     // Results arrive late on a phone: keep looking for 25 s as the page fills in.
     for (const delay of [500, 1500, 3000, 5000, 8000, 12000, 18000, 25000]) {
@@ -399,7 +383,8 @@
       });
     }
     // Videos: exactly the owner's search, a[aria-label*=", video"], anywhere on the page (2026-12-06).
-    const videos = new Set(document.querySelectorAll('a[aria-label*=", video"]'));
+    // "i": cards say both ", video" and ", Video".
+    const videos = new Set(document.querySelectorAll('a[aria-label*=", video" i]'));
     videos.forEach(anchor => add(anchor, true));
     // Other labelled links inside the answer (pages), after the videos.
     for (const anchor of document.querySelectorAll('a[aria-label*=", "]')) {
@@ -416,6 +401,8 @@
     /** How often the answer cites each address, to put the pages it leans on most first (U2, U3…). */
     const cited = new Map();
     const labelled = new Set();
+    /** Addresses the answer's video cards point at. */
+    const videoKeys = new Set();
     const titles = new Map();
     const all = addressesInOrder();
     for (const { href: given, title, via, goto, video } of all) {
@@ -442,6 +429,9 @@
       if (via === "label" || via === "link") {
         labelled.add(key);
       }
+      if (video) {
+        videoKeys.add(key);
+      }
       // A later mention names it better than an earlier one: a card or the video's own label beats the paragraph
       // that cited it (owner, 2026-12-06: "5 Things…" was titled "Wikipedia" from a shared paragraph). Plain links
       // only name what nothing else has.
@@ -453,7 +443,16 @@
         continue;
       }
       seen.add(key);
-      sources.push({ url: url.href, title, kind: video ? "video" : kindOf(url), via, key });
+      // Videos are only the answer's own video cards, a[aria-label*=", video"] (owner, 2026-12-06); anything else
+      // is an image by its file type, or a page (U2, U3…), whatever site it is on.
+      const kind = video ? "video" : kindOf(url) === "image" ? "image" : "page";
+      sources.push({ url: url.href, title, kind, via, key });
+    }
+    // A source first met as a plain citation is still a video when its card says so.
+    for (const source of sources) {
+      if (videoKeys.has(source.key)) {
+        source.kind = "video";
+      }
     }
     const weight = source => cited.get(source.key) || 0;
     const pages = sources.filter(source => source.kind === "page");
@@ -559,7 +558,14 @@
     }
   }
 
+  /** What the app has been told: each source with its kind, title and label, so any change is sent again. */
+  function signature(sources) {
+    return sources.map(source => [source.url, source.kind, source.title, source.labelled].join("|")).join("\n");
+  }
+  let sentSignature = "";
+
   function send(sources, done) {
+    sentSignature = signature(sources);
     sentCount = sources.length;
     browser.runtime.sendNativeMessage("foundry", { type: "aimode-sources", query, sources, done });
   }
@@ -576,11 +582,10 @@
    */
   function lateWatch(count) {
     const until = Date.now() + LATE_WATCH_MS;
-    let known = count;
     (function look() {
       const sources = collect();
-      if (sources.length > known) {
-        known = sources.length;
+      // Also when a source turns out to be a video card, or gets its title, after it was sent.
+      if (signature(sources) !== sentSignature) {
         send(sources, true);
       }
       if (Date.now() < until) {
@@ -610,7 +615,7 @@
       lateWatch(sources.length);
       return;
     }
-    if (sources.length > 0 && sources.length !== sentCount) {
+    if (sources.length > 0 && signature(sources) !== sentSignature) {
       send(sources, false);
     }
     setTimeout(tick, TICK_MS);

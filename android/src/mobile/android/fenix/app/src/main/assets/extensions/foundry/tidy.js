@@ -53,7 +53,32 @@
 
   /** Words that give away a pop-up that isn't the page: cookie consent, or a push to the app. */
   const POPUP_TEXT =
-    /\b(cookies?|consent|open (in )?(the )?app|get the (full )?(app|experience)|use the app|continue in (the )?app|download (the|our) app|see more in the app)\b/i;
+    /\b(cookies?|consent|open (in )?(the )?app|get the (full )?(app|experience)|use the app|continue in (the )?app|download (the|our) app|see (more|this \w+) in the app)\b/i;
+
+  /**
+   * Whether this page is shown in a Group view window (a preview), not full screen: the window is clearly smaller
+   * than the phone's screen. In a preview every pop-up goes, whatever it says (owner, 2026-12-06: Instagram's "See
+   * this post in the app", cookie walls); a full page keeps them, so they can still be answered there.
+   */
+  function inPreview() {
+    return window.innerWidth < screen.width * 0.85 || window.innerHeight < screen.height * 0.6;
+  }
+
+  /** A pop-up of any wording: a dialog, or something floating above the page that isn't the page itself. */
+  function overlay(el, style) {
+    if (el.matches('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+      return true;
+    }
+    if (style.position !== "fixed" && style.position !== "sticky") {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    const area = (rect.width * rect.height) / (window.innerWidth * window.innerHeight);
+    // The page's own frame can be fixed too: a pop-up sits on top (high z-index) or covers only part of the screen,
+    // and holds little of the page's text.
+    const onTop = parseInt(style.zIndex, 10) >= 100;
+    return area > 0.05 && (onTop || area < 0.9) && (el.innerText || "").length < 1500;
+  }
 
   const style = document.createElement("style");
   style.textContent = `
@@ -94,8 +119,9 @@
       return;
     }
     // Banners and sheets that float over the page and talk about cookies or the app.
+    const preview = inPreview();
     // Pop-ups are dialogs or sit near the top of the page, so only those are looked at (cheap on long pages).
-    const candidates = new Set(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"]'));
+    const candidates = new Set(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]'));
     (function near(parent, depth) {
       for (const child of parent.children) {
         if (child.matches("div, section, aside")) {
@@ -110,9 +136,10 @@
       if (el.hasAttribute("data-foundry-popup")) {
         continue;
       }
-      const position = getComputedStyle(el).position;
+      const style = getComputedStyle(el);
+      const position = style.position;
       const floats = position === "fixed" || position === "sticky" || el.matches('[role="dialog"], [role="alertdialog"]');
-      if (floats && isPopup(el)) {
+      if ((floats && isPopup(el)) || (preview && overlay(el, style))) {
         el.setAttribute("data-foundry-popup", "");
       }
     }

@@ -79,13 +79,19 @@ object FoundryAiMode {
     private class Progress {
         private var most = 0
         private var finished = false
+        private var last = ""
 
         @Synchronized
         fun takes(json: JSONObject): Boolean {
             val done = json.optBoolean("done")
-            val count = json.optJSONArray("sources")?.length() ?: 0
-            if (count <= most && !(done && !finished)) return false
-            most = maxOf(most, count)
+            val list = json.optJSONArray("sources")
+            val count = list?.length() ?: 0
+            val content = list?.toString().orEmpty()
+            // A shorter list is a stale copy; the same list again is a repeat. A list as long as the last but
+            // different (a source turned out to be a video card, or got its title) is news (owner, 2026-12-06).
+            if (count < most || (content == last && !(done && !finished))) return false
+            most = count
+            last = content
             finished = finished || done
             return true
         }
