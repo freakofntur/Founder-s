@@ -558,8 +558,9 @@ object FoundrySearchGroups {
                             w.copy(
                                 labelled = w.labelled || seen.labelled,
                                 title = seen.title.ifBlank { w.title },
-                                // A source placed as a page turns into a video once its video card is read.
-                                kind = if (seen.kind == FoundrySource.Kind.VIDEO) seen.kind else w.kind,
+                                // A source placed as a page turns into a video once its video card is read, or a
+                                // picture once the site says it serves one (owner, 2026-12-08).
+                                kind = if (seen.kind != FoundrySource.Kind.PAGE) seen.kind else w.kind,
                             )
                     }
                 }

@@ -84,6 +84,27 @@
     }
   }
 
+  /**
+   * The page's HTML. The stopped page's own download can hold the cache entry for a while, so a first try that waits
+   * too long is given up and the page fetched again past the cache (seen on the emulator: blank windows, 2026-12-09).
+   */
+  async function fetchPage() {
+    // Past the cache straight away: waiting on the stopped page's cache entry cost ~4 s on the emulator.
+    for (const [cache, ms] of [["no-store", 12000]]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ms);
+      try {
+        const response = await fetch(location.href, { credentials: "include", cache, signal: controller.signal });
+        const bytes = await response.arrayBuffer();
+        clearTimeout(timer);
+        return bytes;
+      } catch (e) {
+        clearTimeout(timer);
+      }
+    }
+    throw new Error("page didn't arrive");
+  }
+
   async function goLite() {
     lite = true;
     const parsed = document.readyState !== "loading";
@@ -94,10 +115,10 @@
     try {
       let doc;
       if (parsed) {
+        tagBlocks(document);
         doc = document.cloneNode(true);
       } else {
-        const response = await fetch(location.href, { credentials: "include" });
-        const bytes = await response.arrayBuffer();
+        const bytes = await fetchPage();
         let html;
         try {
           html = new TextDecoder(document.characterSet || "utf-8").decode(bytes);
@@ -110,6 +131,9 @@
           base.href = location.href;
           doc.head.prepend(base);
         }
+      }
+      if (!parsed) {
+        tagBlocks(doc);
       }
       found = new Readability(doc).parse();
       if (!found) {
@@ -134,6 +158,9 @@
   const fromLite = remembered();
   if (fromLite && fromLite.anchor) {
     const goToAnchor = () => {
+      if (document.body) {
+        tagBlocks(document);
+      }
       const same = document.body && findIn(document.body, fromLite.anchor);
       if (same && !cover) {
         window.scrollTo(0, window.scrollY + same.getBoundingClientRect().top + offsetIn(same, fromLite.anchor));
@@ -367,6 +394,7 @@
     let reason = "ok";
     try {
       if (isProbablyReaderable(document)) {
+        tagBlocks(document);
         found = new Readability(document.cloneNode(true)).parse();
         if (!found) {
           reason = "Readability found no article";
@@ -414,7 +442,7 @@
       return;
     }
     // Where the page was scrolled to, so the reading view opens at the same place (owner, 2026-12-06).
-    const fromPage = pageAnchor();
+    const fromPage = pageSeen ? lastPageAnchor : pageAnchor();
     cover = document.createElement("foundry-reader");
     // Sized to the visual viewport (what the window shows), not "inset: 0": on pages wider than the window, such as
     // cdc.gov, the layout viewport is wider and the reading view was cut off on the right.
@@ -479,6 +507,10 @@
     if (same) {
       cover.scrollTop = same.getBoundingClientRect().top - cover.getBoundingClientRect().top + offsetIn(same, fromPage);
     }
+    // The reading view now starts where the page was; until it is scrolled, that is its position.
+    lastReaderAnchor = fromPage && same ? fromPage : null;
+    readerSeen = true;
+    cover.addEventListener("scroll", noteReader, { passive: true });
     window.visualViewport?.addEventListener("resize", place);
     window.visualViewport?.addEventListener("scroll", place);
   }
@@ -521,7 +553,54 @@
   function anchorOf(block, top) {
     const rect = block.getBoundingClientRect();
     const ratio = rect.height > 0 ? Math.min(Math.max((top - rect.top) / rect.height, 0), 1) : 0;
-    return { text: block.textContent.trim().replace(/\s+/g, " ").slice(0, 60), ratio };
+    return { id: block.getAttribute("data-fid"), text: block.textContent.trim().replace(/\s+/g, " ").slice(0, 60), ratio };
+  }
+
+  /**
+   * Numbers every paragraph-like block, so the reading view (made from a copy) and the page share each block's number
+   * and a position is found by the very same block, not just by similar text. Cheap: one attribute per block.
+   */
+  function tagBlocks(doc) {
+    let i = 0;
+    for (const block of doc.querySelectorAll(BLOCKS)) {
+      block.setAttribute("data-fid", String(i++));
+    }
+  }
+
+  /**
+   * Positions are noted while they are read, at full size: by the time the window changes size (page ↔ Group view)
+   * the text has already reflowed, and reading the position then landed a block or more off.
+   */
+  let lastPageAnchor = null;
+  let pageSeen = false;
+  let lastReaderAnchor = null;
+  let readerSeen = false;
+  let noteTimer = 0;
+  const FULL_WIDTH = () => window.innerWidth >= screen.width * 0.85;
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => {
+        if (!cover && !wanted && FULL_WIDTH()) {
+          lastPageAnchor = pageAnchor();
+          pageSeen = true;
+        }
+      }, 150);
+    },
+    { passive: true },
+  );
+
+  /** Called as the reading view scrolls (its own scroll container). */
+  function noteReader() {
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => {
+      if (cover && wanted && !FULL_WIDTH()) {
+        lastReaderAnchor = readerAnchor();
+        readerSeen = true;
+      }
+    }, 150);
   }
 
   /** The reading view's position; null at the very top. */
@@ -557,6 +636,12 @@
   /** The block in [root] whose text starts like [anchor]'s. */
   function findIn(root, anchor) {
     const needle = anchor.text.slice(0, 40);
+    if (anchor.id != null) {
+      const same = root.querySelector('[data-fid="' + anchor.id + '"]');
+      if (same && same.textContent.trim().replace(/\s+/g, " ").startsWith(needle)) {
+        return same;
+      }
+    }
     for (const block of root.querySelectorAll(BLOCKS)) {
       if (block.textContent.trim().replace(/\s+/g, " ").startsWith(needle)) {
         return block;
@@ -596,7 +681,7 @@
       return;
     }
     // The page opens where the reading view was scrolled to (owner, 2026-12-06).
-    const anchor = readerAnchor();
+    const anchor = readerSeen ? lastReaderAnchor : readerAnchor();
     window.visualViewport?.removeEventListener("resize", place);
     window.visualViewport?.removeEventListener("scroll", place);
     clearInterval(refresh);
@@ -605,9 +690,23 @@
     cover = null;
     coverPage = null;
     document.documentElement.style.overflow = savedOverflow;
-    const same = anchor && findIn(document.body, anchor);
+    readerSeen = false;
+    lastReaderAnchor = null;
+    if (anchor) {
+      goToPageAnchor(anchor);
+      // The window may still be growing to full size: put the same line back at the top once it has.
+      const again = () => goToPageAnchor(anchor);
+      window.addEventListener("resize", again);
+      setTimeout(() => window.removeEventListener("resize", again), 1500);
+    }
+  }
+
+  function goToPageAnchor(anchor) {
+    const same = findIn(document.body, anchor);
     if (same) {
       window.scrollTo(0, window.scrollY + same.getBoundingClientRect().top + offsetIn(same, anchor));
+      lastPageAnchor = anchor;
+      pageSeen = true;
     }
   }
 
@@ -634,7 +733,7 @@
         }
       } else if (lite) {
         // Opened as a Page: the reading view stays up until the full page replaces it.
-        if (!goFull(cover ? readerAnchor() : null)) {
+        if (!goFull(readerSeen ? lastReaderAnchor : cover ? readerAnchor() : null)) {
           hide();
         }
       } else {

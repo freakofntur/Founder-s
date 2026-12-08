@@ -71,6 +71,27 @@
     return "page";
   }
 
+  /**
+   * What an address really serves, asked of the site itself (headers only). A picture's address need not end in
+   * ".jpg": Cornell's bird photos are ".../api/v2/asset/37223828" (owner, 2026-12-08: a photo sat in U2 instead of
+   * U0u). Unknown until the answer comes back; the sources are sent again then.
+   */
+  const servedTypes = new Map();
+  function typeOf(href) {
+    if (!servedTypes.has(href)) {
+      servedTypes.set(href, "pending");
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 5000);
+      fetch(href, { method: "HEAD", credentials: "omit", signal: controller.signal })
+        .then(response => {
+          const type = (response.headers.get("content-type") || "").toLowerCase();
+          servedTypes.set(href, type.startsWith("image/") ? "image" : "page");
+        })
+        .catch(() => servedTypes.set(href, "page"));
+    }
+    return servedTypes.get(href);
+  }
+
   function titleOf(anchor) {
     const label = anchor.getAttribute("aria-label") || anchor.textContent || "";
     return label.replace(/\s+/g, " ").trim().slice(0, 140);
@@ -448,7 +469,10 @@
       seen.add(key);
       // Videos are only the answer's own video cards, a[aria-label*=", video"] (owner, 2026-12-06); anything else
       // is an image by its file type, or a page (U2, U3…), whatever site it is on.
-      const kind = video ? "video" : kindOf(url) === "image" ? "image" : "page";
+      let kind = video ? "video" : kindOf(url) === "image" ? "image" : "page";
+      if (kind === "page" && typeOf(url.href) === "image") {
+        kind = "image";
+      }
       sources.push({ url: url.href, title, kind, via, key });
     }
     // A source first met as a plain citation is still a video when its card says so.
