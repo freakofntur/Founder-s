@@ -822,9 +822,11 @@
       box-shadow: none !important; transform: none !important; overflow: visible !important; columns: auto !important;
       inset: auto !important; }
     :root[data-foundry-style] [data-fk] { position: static !important; float: none !important;
-      box-sizing: border-box !important; max-width: 100% !important; color: var(--foundry-fg) !important;
-      background-color: transparent !important; text-align: center !important;
-      font-family: Roboto, "Noto Sans", sans-serif !important; overflow-wrap: anywhere !important; }
+      box-sizing: border-box !important; max-width: 100% !important; text-align: center !important;
+      font-family: Roboto, "Noto Sans", sans-serif !important; overflow-wrap: anywhere !important;
+      opacity: 1 !important; visibility: visible !important; transform: none !important; }
+    :root[data-foundry-style] :is([data-fk], [data-fk] *) { color: var(--foundry-fg) !important;
+      background-color: transparent !important; border-color: transparent !important; box-shadow: none !important; }
     :root[data-foundry-style] [data-fk="top"] { width: auto !important; max-width: 38em !important;
       margin-left: auto !important; margin-right: auto !important; }
     :root[data-foundry-style] [data-fk-show] { display: block !important; }
@@ -839,13 +841,13 @@
     :root[data-foundry-style] :is(h4, h5, h6)[data-fk] { font-size: 15px !important; margin: 1em 0 0.4em !important; }
     :root[data-foundry-style] p[data-fk] { margin: 0 0 1em !important; padding: 0 !important; }
     :root[data-foundry-style] foundry-head { display: block !important; }
-    :root[data-foundry-style] foundry-site { display: block !important; font-size: 12px !important;
+    :root[data-foundry-style] foundry-site[data-fk] { display: block !important; font-size: 12px !important;
       opacity: 0.65 !important; margin-bottom: 1.2em !important; }
     :root[data-foundry-style] :is(img, video, picture, figure, iframe)[data-fk],
     :root[data-foundry-style] [data-fk] img { display: block !important; max-width: 100% !important;
       height: auto !important; margin: 12px auto !important; }
     :root[data-foundry-style] figcaption[data-fk] { font-size: 13px !important; opacity: 0.75 !important; }
-    :root[data-foundry-style] a[data-fk] { color: var(--foundry-link) !important; }
+    :root[data-foundry-style] :is(a[data-fk], [data-fk] a) { color: var(--foundry-link) !important; }
     :root[data-foundry-style] :is(ul, ol)[data-fk] { padding-left: 0 !important; list-style-position: inside !important; }
     :root[data-foundry-style] :is(pre, table)[data-fk] { display: block !important; overflow-x: auto !important;
       text-align: left !important; }
@@ -897,8 +899,13 @@
       removeCurtain();
       return;
     }
-    if (!article || !document.body.querySelector("[data-fk]")) {
-      if (!markArticle()) {
+    if (!marked()) {
+      const fromLite = article;
+      if (!markArticle(!!fromLite)) {
+        if (fromLite) {
+          article = fromLite;
+          show();
+        }
         return;
       }
     }
@@ -947,8 +954,16 @@
     });
   }
 
-  /** Reads a copy with Readability and marks the page's elements it kept. False if it isn't (yet) an article. */
-  function markArticle() {
+  /** Whether the page's article elements are marked already (restyling again is then instant). */
+  function marked() {
+    return !!document.body?.querySelector("[data-fk]");
+  }
+
+  /**
+   * Reads a copy with Readability and marks the page's elements it kept. False if it isn't (yet) an article; with
+   * [once], no second look later (there is a reading view to fall back on).
+   */
+  function markArticle(once) {
     reads++;
     const startedAt = Date.now();
     let keep = null;
@@ -973,7 +988,7 @@
     } catch (e) {
       reason = "style error: " + e;
     }
-    const final = !!keep || reads >= MAX_READS;
+    const final = !!keep || reads >= MAX_READS || once;
     port?.postMessage({
       type: "reader-result",
       reason: final ? reason : reason + ", trying again (" + reads + "/" + MAX_READS + ")",
@@ -1116,6 +1131,7 @@
     if (same) {
       window.scrollTo(0, window.scrollY + same.getBoundingClientRect().top + offsetIn(same, anchor));
       lastPageAnchor = anchor;
+      pageElement = { el: same, ratio: anchor.ratio };
       pageSeen = true;
     }
   }
@@ -1141,14 +1157,17 @@
         return;
       }
       if (wanted) {
+        const restyles = mode !== "cover" && !AI_MODE;
         // Until the reading view is ready, a plain backdrop instead of the page flashing by (owner, 2026-12-06).
-        if (!cover && !styled && article === undefined && !AI_MODE) {
+        if (!cover && !styled && !AI_MODE && (article === undefined || (restyles && !marked()))) {
           addCurtain();
         }
-        if (mode === "style" && !AI_MODE && !lite && !cover) {
-          whenReady(() => wanted && applyStyle());
-        } else if (canGoLite()) {
+        if (canGoLite()) {
           goLite();
+        } else if (restyles && !lite && !cover) {
+          // Style mode, and in lite mode a page that has loaded already (opened before, say): the page itself becomes
+          // the reading view, so the line carries over exactly both ways (owner, 2026-12-09).
+          whenReady(() => wanted && applyStyle());
         } else if (!lite) {
           whenReady(() => wanted && show());
         }

@@ -5,6 +5,7 @@
 package org.mozilla.fenix.foundry.results
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.os.StrictMode
@@ -52,22 +53,28 @@ object FoundryReader {
     private var watchingSelection = false
 
     /**
-     * How a window shows a page (owner, 2026-12-09: measure the options against each other): "lite" stops the page and
-     * builds a reading view from its HTML; "cover" lets the page load and covers it with a reading view; "style"
-     * lets the page load and restyles the page itself as a reading view. Read once from the file
-     * `foundry-preview-mode` in the app's files (for measuring); "lite" when there is none.
+     * How a window shows a page. "lite" stops the page and builds a reading view from its HTML (half the data, the
+     * least memory); "style" lets the page load and restyles the page itself as the reading view (the least CPU, shows
+     * soonest, keeps the exact line); "cover" (the old way) lets the page load and covers it with a reading view.
+     * Measured 2026-12-09, see CLAUDE.md. "auto" (the default, owner 2026-12-09): lite on metered connections (mobile
+     * data), style on Wi-Fi. Either way a page that has already loaded (opened before, say) is restyled.
+     * A file `foundry-preview-mode` in the app's files overrides it, for measuring.
      */
     private var previewMode: String? = null
-    private val previewModes = setOf("lite", "cover", "style")
+    private val previewModes = setOf("auto", "lite", "cover", "style")
+    private var connectivity: ConnectivityManager? = null
 
     /** Shows [tabId]'s page (in [session]) as a reading view, if it is an article, while it sits in a window. */
     @MainThread
     fun attach(context: Context, session: EngineSession, tabId: String) {
         watchSelection(context)
+        if (connectivity == null) {
+            connectivity = context.applicationContext.getSystemService(ConnectivityManager::class.java)
+        }
         if (previewMode == null) {
             previewMode = context.components.strictMode.allowViolation(StrictMode::allowThreadDiskReads) {
                 runCatching { File(context.filesDir, "foundry-preview-mode").readText().trim() }.getOrNull()
-            }?.takeIf { it in previewModes } ?: "lite"
+            }?.takeIf { it in previewModes } ?: "auto"
         }
         val engine = context.components.core.engine
         FoundryAiMode.withExtension(engine) { extension ->
@@ -129,7 +136,15 @@ object FoundryReader {
     }
 
     private fun post(port: Port, on: Boolean) {
-        runCatching { port.postMessage(JSONObject().put("reader", on).put("mode", previewMode ?: "lite")) }
+        runCatching { port.postMessage(JSONObject().put("reader", on).put("mode", modeNow())) }
+    }
+
+    /** The mode a page should use now: "auto" picks by the connection, as data costs money only when metered. */
+    private fun modeNow(): String {
+        val chosen = previewMode ?: "auto"
+        if (chosen != "auto") return chosen
+        val metered = connectivity?.isActiveNetworkMetered ?: true
+        return if (metered) "lite" else "style"
     }
 
     /** The selected tab is a full-screen Page: it always shows the normal page. */

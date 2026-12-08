@@ -76,6 +76,9 @@ accordingly. Say so plainly when something is a poor use of time. Ask before big
   `FoundryReader.prepare` now tells it as soon as the tab has a page. Switch modes for measuring with
   `run-as org.mozilla.fenix.debug sh -c 'echo style > files/foundry-preview-mode'` (lite, cover or style; restart the
   app). Not yet measured on the phone or on ad-heavy sites, where lite should save more.
+  **Chosen (owner: "do your best", 2026-12-09): "auto"** = lite on metered connections (mobile data), style on Wi-Fi;
+  in either, a page that has loaded already (opened before) goes back into its window restyled, at the exact line.
+  Opening a lite window keeps the reading view over the full page until it has loaded, then fades.
 - **Release readiness (required before anyone else installs it; not started, needs the owner's go-ahead):**
   - Turn off or replace Mozilla telemetry (Glean), crash reporting and Mozilla API keys.
   - Use Foundry's own `applicationId` instead of `org.mozilla.fenix.debug`, and a release signing key.
