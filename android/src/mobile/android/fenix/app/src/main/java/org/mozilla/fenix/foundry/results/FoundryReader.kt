@@ -7,20 +7,26 @@ package org.mozilla.fenix.foundry.results
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.StrictMode
 import android.util.Log
 import androidx.annotation.MainThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import mozilla.components.browser.state.selector.findTab
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.webextension.MessageHandler
 import mozilla.components.concept.engine.webextension.Port
 import mozilla.components.lib.state.ext.flow
 import org.json.JSONObject
 import org.mozilla.fenix.ext.components
+import java.io.File
 
 /**
  * Reader mode for the Group view's windows (owner, 2026-12-01): pages are built for a full screen, not a narrow
@@ -36,16 +42,33 @@ object FoundryReader {
     private const val APP_NAME = "foundryReader"
     private const val LOG_TAG = "FoundryReader"
 
+    /** How long [prepare] waits for a tab's page to start (a tab closed first never gets one). */
+    private const val PREPARE_TIMEOUT_MS = 30_000L
+
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val ports = HashMap<String, Port>()
     private val wanted = HashMap<String, Boolean>()
     private var watchingSelection = false
 
+    /**
+     * How a window shows a page (owner, 2026-12-09: measure the options against each other): "lite" stops the page and
+     * builds a reading view from its HTML; "cover" lets the page load and covers it with a reading view; "style"
+     * lets the page load and restyles the page itself as a reading view. Read once from the file
+     * `foundry-preview-mode` in the app's files (for measuring); "lite" when there is none.
+     */
+    private var previewMode: String? = null
+    private val previewModes = setOf("lite", "cover", "style")
+
     /** Shows [tabId]'s page (in [session]) as a reading view, if it is an article, while it sits in a window. */
     @MainThread
     fun attach(context: Context, session: EngineSession, tabId: String) {
         watchSelection(context)
+        if (previewMode == null) {
+            previewMode = context.components.strictMode.allowViolation(StrictMode::allowThreadDiskReads) {
+                runCatching { File(context.filesDir, "foundry-preview-mode").readText().trim() }.getOrNull()
+            }?.takeIf { it in previewModes } ?: "lite"
+        }
         val engine = context.components.core.engine
         FoundryAiMode.withExtension(engine) { extension ->
             if (!extension.hasContentMessageHandler(session, APP_NAME)) {
@@ -80,6 +103,23 @@ object FoundryReader {
         }
     }
 
+    /**
+     * Gets [tabId]'s page ready for its window as soon as the tab has a page, not once the window has been drawn: on
+     * the emulator a page heard it was in a window only 5–10 s after it started loading, so lite mode stopped a page
+     * that had mostly loaded already (measured 2026-12-09).
+     */
+    @MainThread
+    fun prepare(context: Context, tabId: String) {
+        val store = context.components.core.store
+        if (store.state.selectedTabId == tabId) return
+        scope.launch {
+            val session = withTimeoutOrNull(PREPARE_TIMEOUT_MS) {
+                store.flow().mapNotNull { it.findTab(tabId)?.engineState?.engineSession }.first()
+            } ?: return@launch
+            if (store.state.selectedTabId != tabId) attach(context, session, tabId)
+        }
+    }
+
     /** Turns [tabId]'s reading view on or off. */
     @MainThread
     fun show(tabId: String, on: Boolean) {
@@ -89,7 +129,7 @@ object FoundryReader {
     }
 
     private fun post(port: Port, on: Boolean) {
-        runCatching { port.postMessage(JSONObject().put("reader", on)) }
+        runCatching { port.postMessage(JSONObject().put("reader", on).put("mode", previewMode ?: "lite")) }
     }
 
     /** The selected tab is a full-screen Page: it always shows the normal page. */

@@ -59,6 +59,23 @@ accordingly. Say so plainly when something is a poor use of time. Ask before big
   - **Done (2026-12-02):** when the Group view panel closes, the group's pages are unloaded (suspended) except the
     ones on screen, the AI answer and the selected tab; they reload when shown again. On the emulator, unloading
     one page freed about 60 MB. Opening a Page (Open) does not unload anything, so Back is instant.
+- **Measured (2026-12-09): how a window shows a page.** Emulator, debug build, the "egrets" group's U2–U9 (Wikipedia,
+  bird blogs; light pages, few ads), empty cache each run, 30 s per pair of windows; per-app CPU from
+  `/proc/uid_cputime/show_uid_stat` (root adb), data from `dumpsys netstats detail`, memory = PSS of all Foundry
+  processes. Two alternating runs per mode, ext 2.71 (scripts in the session scratchpad `bench/`):
+
+  | Mode | CPU | Data | Memory | Reading view shows (median) | Opening a page (CPU) |
+  |---|---|---|---|---|---|
+  | lite (stop the page, fetch its HTML) | 239 s | 12.7 MB | 1.7 GB | 10.9 s | 51 s (full load then) |
+  | cover (old: full page + reading view on top) | 248 s | 24.6 MB | 1.9 GB | 8.9 s | 47 s |
+  | style (full page restyled as the reading view) | 221 s | 29.5 MB | 2.2 GB | 6.8 s | 26 s |
+
+  Lite halves data and uses the least memory; style uses the least CPU, shows soonest, opens cheapest and keeps the
+  exact line (same elements), but downloads the most and runs every page script in previews. Run-to-run CPU noise is
+  ±20 s. Lite had been starting 5–10 s late (the app told a page it was in a window only after drawing the window);
+  `FoundryReader.prepare` now tells it as soon as the tab has a page. Switch modes for measuring with
+  `run-as org.mozilla.fenix.debug sh -c 'echo style > files/foundry-preview-mode'` (lite, cover or style; restart the
+  app). Not yet measured on the phone or on ad-heavy sites, where lite should save more.
 - **Release readiness (required before anyone else installs it; not started, needs the owner's go-ahead):**
   - Turn off or replace Mozilla telemetry (Glean), crash reporting and Mozilla API keys.
   - Use Foundry's own `applicationId` instead of `org.mozilla.fenix.debug`, and a release signing key.

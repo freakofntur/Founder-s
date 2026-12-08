@@ -48,6 +48,12 @@
   let lite = false;
   const FULL_KEY = "foundry-full";
 
+  /**
+   * How this window shows the page, as the app says (FoundryReader.previewMode): "lite" (above), "cover" (the page
+   * loads and a reading view covers it) or "style" (the page loads and is restyled as a reading view; see applyStyle).
+   */
+  let mode = "lite";
+
   /** What the last lite view asked of the full page: {url, anchor}. Kept in the tab's own session storage. */
   function remembered() {
     try {
@@ -58,10 +64,22 @@
     }
   }
 
-  /** Loads the full page, at [anchor] if given. Returns false if it can't be remembered (so lite mode won't loop). */
-  function goFull(anchor) {
+  /**
+   * Loads the full page, at [anchor] if given. [opened]: the window was opened (the next load only is full); otherwise
+   * the page isn't an article, and stays full in this tab. Returns false if it can't be remembered (so lite mode won't
+   * loop).
+   */
+  function goFull(anchor, opened) {
     try {
-      sessionStorage.setItem(FULL_KEY, JSON.stringify({ url: location.href, anchor }));
+      const saved = { url: location.href, anchor, opened };
+      try {
+        // The reading view goes along: the full page shows it while it loads, instead of a blank window, and can go
+        // back to it later without reading the page again (owner's notes, 2026-12-09). Too big for the tab's storage:
+        // the full page just loads.
+        sessionStorage.setItem(FULL_KEY, JSON.stringify(opened && article ? { ...saved, article: keepable(article) } : saved));
+      } catch (e) {
+        sessionStorage.setItem(FULL_KEY, JSON.stringify(saved));
+      }
       if (!remembered()) {
         return false;
       }
@@ -72,8 +90,20 @@
     return true;
   }
 
+  function keepable(found) {
+    return { content: found.content, title: found.title, siteName: found.siteName };
+  }
+
   function canGoLite() {
-    if (AI_MODE || lite || cover || article !== undefined || document.readyState === "complete" || remembered()) {
+    if (
+      mode !== "lite" ||
+      AI_MODE ||
+      lite ||
+      cover ||
+      article !== undefined ||
+      document.readyState === "complete" ||
+      remembered()
+    ) {
       return false;
     }
     try {
@@ -151,12 +181,19 @@
       }
     }
     // Not an article, or the window was opened meanwhile: the full page, as usual.
-    goFull(null);
+    goFull(null, !!found);
   }
 
   /** The full page opened from a lite view goes to the line the reading view was on. */
   const fromLite = remembered();
-  if (fromLite && fromLite.anchor) {
+  /** The reading view is covering the full page while it loads (opened from a lite view). */
+  let handingOff = false;
+  if (fromLite && fromLite.opened !== false && fromLite.article) {
+    article = fromLite.article;
+    handingOff = true;
+    // After this script has set everything up (its later constants aren't ready yet at this line).
+    queueMicrotask(() => startHandoff(fromLite.anchor));
+  } else if (fromLite && fromLite.anchor) {
     const goToAnchor = () => {
       if (document.body) {
         tagBlocks(document);
@@ -168,9 +205,64 @@
     };
     document.addEventListener("DOMContentLoaded", goToAnchor, { once: true });
     window.addEventListener("load", () => setTimeout(goToAnchor, 100), { once: true });
+  }
+  if (fromLite) {
     try {
-      sessionStorage.setItem(FULL_KEY, JSON.stringify({ url: location.href, anchor: null }));
+      // Opened from a lite view: only this load is full, so the tab goes lite again later (after a restart, say).
+      // A page that isn't an article stays full in this tab.
+      if (fromLite.opened === false) {
+        sessionStorage.setItem(FULL_KEY, JSON.stringify({ url: location.href, anchor: null, opened: false }));
+      } else {
+        sessionStorage.removeItem(FULL_KEY);
+      }
     } catch (e) {}
+  }
+
+  /** The longest the reading view waits for a full page that never finishes loading (ads, live streams). */
+  const HANDOFF_MAX_MS = 12000;
+
+  /**
+   * Opened from a lite view: the same reading view, at the same line, covers the full page while it loads; then the
+   * page is scrolled to where the reading view is and the reading view fades away (owner's notes, 2026-12-09).
+   */
+  function startHandoff(anchor) {
+    (function whenRoot() {
+      if (!document.documentElement) {
+        setTimeout(whenRoot, 10);
+        return;
+      }
+      if (cover || !handingOff) {
+        return;
+      }
+      makeCover(article);
+      savedOverflow = document.documentElement.style.overflow;
+      document.documentElement.style.overflow = "hidden";
+      document.documentElement.appendChild(cover);
+      place();
+      window.visualViewport?.addEventListener("resize", place);
+      window.visualViewport?.addEventListener("scroll", place);
+      const same = anchor && findIn(coverPage, anchor);
+      if (same) {
+        cover.scrollTop = same.getBoundingClientRect().top - cover.getBoundingClientRect().top + offsetIn(same, anchor);
+      }
+    })();
+    window.addEventListener("load", () => setTimeout(finishHandoff, 150), { once: true });
+    setTimeout(finishHandoff, HANDOFF_MAX_MS);
+  }
+
+  function finishHandoff() {
+    if (!handingOff) {
+      return;
+    }
+    handingOff = false;
+    if (wanted) {
+      // Back in a window meanwhile: it is the reading view there.
+      return;
+    }
+    if (document.body) {
+      tagBlocks(document);
+    }
+    hide(true);
   }
 
   /**
@@ -427,22 +519,8 @@
     return found;
   }
 
-  function show() {
-    if (cover) {
-      return;
-    }
-    if (!read()) {
-      if (AI_MODE) {
-        // The answer hasn't arrived yet: look again shortly.
-        setTimeout(() => wanted && show(), AI_REFRESH_MS);
-      } else {
-        // Not an article (at least not yet): show the page itself.
-        removeCurtain();
-      }
-      return;
-    }
-    // Where the page was scrolled to, so the reading view opens at the same place (owner, 2026-12-06).
-    const fromPage = pageSeen ? lastPageAnchor : pageAnchor();
+  /** Builds the reading view for [found] (not yet on the page); returns the element that holds the article. */
+  function makeCover(found) {
     cover = document.createElement("foundry-reader");
     // Sized to the visual viewport (what the window shows), not "inset: 0": on pages wider than the window, such as
     // cdc.gov, the layout viewport is wider and the reading view was cut off on the right.
@@ -479,12 +557,32 @@
     const site = document.createElement("div");
     site.className = "site";
     const body = document.createElement("div");
-    const found = AI_MODE ? read() : article;
-    body.innerHTML = found.content;
-    tidy(body);
+    fill(body, found.content);
     title.textContent = found.title || document.title;
     site.textContent = found.siteName || location.hostname.replace(/^www\./, "");
     page.append(title, site, body);
+    root.append(style, page);
+    return body;
+  }
+
+  function show() {
+    if (cover) {
+      return;
+    }
+    if (!read()) {
+      if (AI_MODE) {
+        // The answer hasn't arrived yet: look again shortly.
+        setTimeout(() => wanted && show(), AI_REFRESH_MS);
+      } else {
+        // Not an article (at least not yet): show the page itself.
+        removeCurtain();
+      }
+      return;
+    }
+    // Where the page was scrolled to, so the reading view opens at the same place (owner, 2026-12-06).
+    const fromPage = pageSeen ? lastPageAnchor : pageAnchor();
+    const found = AI_MODE ? read() : article;
+    const body = makeCover(found);
     if (AI_MODE) {
       // Follow the answer while it streams in.
       let shown = body.innerHTML.length;
@@ -492,18 +590,19 @@
         const now = aiAnswer();
         if (now && now.content.length !== shown) {
           shown = now.content.length;
-          body.innerHTML = now.content;
-          tidy(body);
+          fill(body, now.content);
         }
       }, AI_REFRESH_MS);
     }
-    root.append(style, page);
     savedOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     document.documentElement.appendChild(cover);
     removeCurtain();
+    if (!AI_MODE) {
+      reportShown(lite ? "lite" : "cover");
+    }
     place();
-    const same = fromPage && findIn(page, fromPage);
+    const same = fromPage && findIn(coverPage, fromPage);
     if (same) {
       cover.scrollTop = same.getBoundingClientRect().top - cover.getBoundingClientRect().top + offsetIn(same, fromPage);
     }
@@ -513,6 +612,36 @@
     cover.addEventListener("scroll", noteReader, { passive: true });
     window.visualViewport?.addEventListener("resize", place);
     window.visualViewport?.addEventListener("scroll", place);
+  }
+
+  /**
+   * Puts [html] into [body], its pictures loading only as they come near the window: measured on 2026-12-09, the
+   * reading view fetched every picture in the article at once. Parsed in a template first, where nothing loads yet.
+   */
+  function fill(body, html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    for (const img of template.content.querySelectorAll("img")) {
+      img.setAttribute("loading", "lazy");
+      img.setAttribute("decoding", "async");
+    }
+    tidy(template.content);
+    body.replaceChildren(template.content);
+  }
+
+  /** Tells the app (logcat, tag FoundryReader) how long after the page started its reading view showed. */
+  let shownReported = false;
+  function reportShown(kind) {
+    if (shownReported) {
+      return;
+    }
+    shownReported = true;
+    port?.postMessage({
+      type: "reader-result",
+      reason: kind + " view shown, after the page started,",
+      ms: Math.round(performance.now()),
+      url: location.href,
+    });
   }
 
   function place() {
@@ -572,6 +701,8 @@
    * the text has already reflowed, and reading the position then landed a block or more off.
    */
   let lastPageAnchor = null;
+  /** The same position as the element itself (style mode: one page, so no matching is needed). */
+  let pageElement = null;
   let pageSeen = false;
   let lastReaderAnchor = null;
   let readerSeen = false;
@@ -583,9 +714,12 @@
     () => {
       clearTimeout(noteTimer);
       noteTimer = setTimeout(() => {
-        if (!cover && !wanted && FULL_WIDTH()) {
+        if (!cover && !styled && !wanted && FULL_WIDTH()) {
           lastPageAnchor = pageAnchor();
+          pageElement = elementAt();
           pageSeen = true;
+        } else if (styled && wanted && !FULL_WIDTH()) {
+          styleAnchor = elementAt();
         }
       }, 150);
     },
@@ -655,6 +789,274 @@
     return block.getBoundingClientRect().height * anchor.ratio;
   }
 
+  /*
+   * Style mode (owner, 2026-12-09: "explore the reading view as a stylesheet"): the page loads as usual; Readability
+   * reads a copy of it, and the page's own elements that made up the article are marked. A stylesheet then hides
+   * everything else and restyles the article like the reading view. Both looks are the same elements, so the reading
+   * position carries over exactly, and nothing is built twice.
+   */
+  let styled = false;
+  let styleSheet = null;
+  let styleHead = null;
+  /** Where the styled page is ({el, ratio}), noted as it scrolls in a window. */
+  let styleAnchor = null;
+
+  const STYLE_CSS = `
+    :root[data-foundry-style] { --foundry-bg: #fff; --foundry-fg: #1d1b20; --foundry-link: #0b57d0; }
+    @media (prefers-color-scheme: dark) {
+      :root[data-foundry-style] { --foundry-bg: #1d1b20; --foundry-fg: #e6e0e9; --foundry-link: #a8c7fa; }
+    }
+    :root[data-foundry-style] { background: var(--foundry-bg) !important; overflow-x: hidden !important;
+      overflow-y: auto !important; }
+    :root[data-foundry-style] > body { display: block !important; position: static !important;
+      box-sizing: border-box !important; width: auto !important; min-width: 0 !important; max-width: none !important;
+      height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 14px 12px 48px !important;
+      background: var(--foundry-bg) !important; color: var(--foundry-fg) !important; overflow: visible !important;
+      transform: none !important; max-width: var(--foundry-width, none) !important; }
+    :root[data-foundry-style] > body [data-fh],
+    :root[data-foundry-style] > body *:not([data-fk], [data-fp], [data-fk] *) { display: none !important; }
+    :root[data-foundry-style] [data-fp="out"] { display: block !important; position: static !important;
+      float: none !important; box-sizing: border-box !important; width: auto !important; min-width: 0 !important;
+      max-width: none !important; height: auto !important; min-height: 0 !important; max-height: none !important;
+      margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important;
+      box-shadow: none !important; transform: none !important; overflow: visible !important; columns: auto !important;
+      inset: auto !important; }
+    :root[data-foundry-style] [data-fk] { position: static !important; float: none !important;
+      box-sizing: border-box !important; max-width: 100% !important; color: var(--foundry-fg) !important;
+      background-color: transparent !important; text-align: center !important;
+      font-family: Roboto, "Noto Sans", sans-serif !important; overflow-wrap: anywhere !important; }
+    :root[data-foundry-style] [data-fk="top"] { width: auto !important; max-width: 38em !important;
+      margin-left: auto !important; margin-right: auto !important; }
+    :root[data-foundry-style] [data-fk-show] { display: block !important; }
+    :root[data-foundry-style] :is(p, li, dd, dt, blockquote, td, th, div, section)[data-fk] {
+      font-size: 15px !important; line-height: 1.55 !important; }
+    :root[data-foundry-style] :is(h1[data-fk], foundry-title) { display: block !important; font-size: 20px !important;
+      line-height: 1.25 !important; font-weight: bold !important; margin: 0.2em 0 0.3em !important; }
+    :root[data-foundry-style] h2[data-fk] { font-size: 18px !important; line-height: 1.3 !important;
+      margin: 1em 0 0.4em !important; }
+    :root[data-foundry-style] h3[data-fk] { font-size: 16.5px !important; line-height: 1.3 !important;
+      margin: 1em 0 0.4em !important; }
+    :root[data-foundry-style] :is(h4, h5, h6)[data-fk] { font-size: 15px !important; margin: 1em 0 0.4em !important; }
+    :root[data-foundry-style] p[data-fk] { margin: 0 0 1em !important; padding: 0 !important; }
+    :root[data-foundry-style] foundry-head { display: block !important; }
+    :root[data-foundry-style] foundry-site { display: block !important; font-size: 12px !important;
+      opacity: 0.65 !important; margin-bottom: 1.2em !important; }
+    :root[data-foundry-style] :is(img, video, picture, figure, iframe)[data-fk],
+    :root[data-foundry-style] [data-fk] img { display: block !important; max-width: 100% !important;
+      height: auto !important; margin: 12px auto !important; }
+    :root[data-foundry-style] figcaption[data-fk] { font-size: 13px !important; opacity: 0.75 !important; }
+    :root[data-foundry-style] a[data-fk] { color: var(--foundry-link) !important; }
+    :root[data-foundry-style] :is(ul, ol)[data-fk] { padding-left: 0 !important; list-style-position: inside !important; }
+    :root[data-foundry-style] :is(pre, table)[data-fk] { display: block !important; overflow-x: auto !important;
+      text-align: left !important; }
+    :root[data-foundry-style] mark[data-fk] { background: none !important; font-weight: bold !important; }
+  `;
+
+  /** The element at the top of the window and how far into it ({el, ratio}); null at the very top. */
+  function elementAt() {
+    if (window.scrollY < 20) {
+      return null;
+    }
+    for (const x of [0.5, 0.3, 0.7]) {
+      for (const y of [2, 30, 60, 100]) {
+        let el = document.elementFromPoint(window.innerWidth * x, y);
+        el = el?.closest(BLOCKS) || el;
+        if (el && el !== document.body && el !== document.documentElement) {
+          const rect = el.getBoundingClientRect();
+          if (rect.height > 0) {
+            return { el, ratio: Math.min(Math.max(-rect.top / rect.height, 0), 1) };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Scrolls [at]'s element back to the top; if this look hides it, the next element that shows. */
+  function goToElement(at) {
+    if (!at || !at.el.isConnected) {
+      return;
+    }
+    let el = at.el;
+    let ratio = at.ratio;
+    if (el.getClientRects().length === 0) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+      walker.currentNode = el;
+      for (el = walker.nextNode(); el && el.getClientRects().length === 0; el = walker.nextNode()) {}
+      ratio = 0;
+      if (!el) {
+        return;
+      }
+    }
+    const rect = el.getBoundingClientRect();
+    window.scrollTo(0, window.scrollY + rect.top + rect.height * ratio);
+  }
+
+  function applyStyle() {
+    if (styled || !wanted || !document.body || article === null) {
+      removeCurtain();
+      return;
+    }
+    if (!article || !document.body.querySelector("[data-fk]")) {
+      if (!markArticle()) {
+        return;
+      }
+    }
+    const from = pageSeen ? pageElement : elementAt();
+    const firstTop = document.body.querySelector('[data-fk="top"]');
+    if (firstTop && !styleHead) {
+      styleHead = document.createElement("foundry-head");
+      const title = document.createElement("foundry-title");
+      const site = document.createElement("foundry-site");
+      title.textContent = article.title || document.title;
+      site.textContent = article.siteName || location.hostname.replace(/^www\./, "");
+      styleHead.setAttribute("data-fk", "top");
+      title.setAttribute("data-fk", "");
+      site.setAttribute("data-fk", "");
+      styleHead.append(title, site);
+      firstTop.before(styleHead);
+    }
+    if (!styleSheet) {
+      styleSheet = document.createElement("style");
+      styleSheet.textContent = STYLE_CSS;
+    }
+    document.documentElement.append(styleSheet);
+    document.documentElement.setAttribute("data-foundry-style", "");
+    styled = true;
+    fitToWindow();
+    window.visualViewport?.addEventListener("resize", fitToWindow);
+    // Kept parts the page itself hides (sections it collapses on phones) show, as in the other reading views.
+    for (const el of document.body.querySelectorAll(
+      ":is(div, section, details, figure, ul, ol, table, p, blockquote)[data-fk]:not([data-fk-show])",
+    )) {
+      if (getComputedStyle(el).display === "none") {
+        el.setAttribute("data-fk-show", "");
+      }
+    }
+    removeCurtain();
+    goToElement(from);
+    styleAnchor = from;
+    reportShown("style");
+    const viewport = window.visualViewport;
+    port?.postMessage({
+      type: "reader-result",
+      reason: "style fit: page " + window.innerWidth + " px, window " + Math.round(viewport?.width || 0) + " px, scale " +
+        (viewport?.scale || 1).toFixed(2) + ", widest " + document.documentElement.scrollWidth + " px,",
+      ms: 0,
+      url: location.href,
+    });
+  }
+
+  /** Reads a copy with Readability and marks the page's elements it kept. False if it isn't (yet) an article. */
+  function markArticle() {
+    reads++;
+    const startedAt = Date.now();
+    let keep = null;
+    let found = null;
+    let reason = "style";
+    try {
+      if (isProbablyReaderable(document)) {
+        const all = document.body.getElementsByTagName("*");
+        for (let i = 0; i < all.length; i++) {
+          all[i].setAttribute("data-fs", String(i));
+        }
+        found = new Readability(document.cloneNode(true)).parse();
+        if (found) {
+          const copy = new DOMParser().parseFromString(found.content, "text/html");
+          keep = new Set(Array.from(copy.querySelectorAll("[data-fs]"), el => el.getAttribute("data-fs")));
+        } else {
+          reason = "style: Readability found no article";
+        }
+      } else {
+        reason = "style: not an article (isProbablyReaderable)";
+      }
+    } catch (e) {
+      reason = "style error: " + e;
+    }
+    const final = !!keep || reads >= MAX_READS;
+    port?.postMessage({
+      type: "reader-result",
+      reason: final ? reason : reason + ", trying again (" + reads + "/" + MAX_READS + ")",
+      ms: Date.now() - startedAt,
+      url: location.href,
+    });
+    if (!keep) {
+      if (final) {
+        article = null;
+        removeCurtain();
+      } else {
+        const again = () => wanted && applyStyle();
+        if (document.readyState !== "complete") {
+          window.addEventListener("load", () => setTimeout(again, 500), { once: true });
+        } else {
+          setTimeout(again, 2000);
+        }
+      }
+      return false;
+    }
+    article = found;
+    for (const el of document.body.querySelectorAll("[data-fs]")) {
+      if (keep.has(el.getAttribute("data-fs"))) {
+        const parentKept = el.parentElement && keep.has(el.parentElement.getAttribute("data-fs"));
+        el.setAttribute("data-fk", parentKept ? "" : "top");
+      } else {
+        el.setAttribute("data-fh", "");
+      }
+    }
+    // The way down to each kept element stays, without its own look ("out": outside the article).
+    for (const el of document.body.querySelectorAll("[data-fk]")) {
+      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+        if (up.hasAttribute("data-fk")) {
+          continue;
+        }
+        if (up.hasAttribute("data-fp")) {
+          break;
+        }
+        up.removeAttribute("data-fh");
+        up.setAttribute("data-fp", up.closest("[data-fk]") ? "in" : "out");
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Some pages let their layout grow wider than the window (Wikipedia allows zooming out to a quarter); the article
+   * then keeps to what the window shows, as the cover does (place).
+   */
+  function fitToWindow() {
+    const viewport = window.visualViewport;
+    if (!styled || !viewport) {
+      return;
+    }
+    const wider = window.innerWidth > viewport.width + 1;
+    document.documentElement.style.setProperty("--foundry-width", wider ? viewport.width + "px" : "none");
+  }
+
+  function removeStyle() {
+    removeCurtain();
+    if (!styled) {
+      return;
+    }
+    const at = styleAnchor || elementAt();
+    window.visualViewport?.removeEventListener("resize", fitToWindow);
+    document.documentElement.style.removeProperty("--foundry-width");
+    document.documentElement.removeAttribute("data-foundry-style");
+    styleSheet?.remove();
+    styleHead?.remove();
+    styleHead = null;
+    styled = false;
+    styleAnchor = null;
+    if (at) {
+      goToElement(at);
+      pageElement = at;
+      pageSeen = true;
+      // The window may still be growing to full size: put the same line back at the top once it has.
+      const again = () => goToElement(at);
+      window.addEventListener("resize", again);
+      setTimeout(() => window.removeEventListener("resize", again), 1500);
+    }
+  }
+
   let curtain = null;
 
   function addCurtain() {
@@ -675,7 +1077,7 @@
     curtain = null;
   }
 
-  function hide() {
+  function hide(fade) {
     removeCurtain();
     if (!cover) {
       return;
@@ -686,7 +1088,15 @@
     window.visualViewport?.removeEventListener("scroll", place);
     clearInterval(refresh);
     refresh = null;
-    cover.remove();
+    if (fade) {
+      const leaving = cover;
+      leaving.style.transition = "opacity 180ms ease-out";
+      leaving.style.pointerEvents = "none";
+      requestAnimationFrame(() => (leaving.style.opacity = "0"));
+      setTimeout(() => leaving.remove(), 240);
+    } else {
+      cover.remove();
+    }
     cover = null;
     coverPage = null;
     document.documentElement.style.overflow = savedOverflow;
@@ -721,21 +1131,34 @@
     port.onMessage.addListener(message => {
       heard = true;
       wanted = !!message.reader;
+      mode = message.mode || "lite";
+      if (handingOff) {
+        // The full page is loading under the reading view: it goes once the page has loaded (finishHandoff); back in
+        // a window, it simply stays.
+        if (wanted) {
+          handingOff = false;
+        }
+        return;
+      }
       if (wanted) {
         // Until the reading view is ready, a plain backdrop instead of the page flashing by (owner, 2026-12-06).
-        if (!cover && article === undefined && !AI_MODE) {
+        if (!cover && !styled && article === undefined && !AI_MODE) {
           addCurtain();
         }
-        if (canGoLite()) {
+        if (mode === "style" && !AI_MODE && !lite && !cover) {
+          whenReady(() => wanted && applyStyle());
+        } else if (canGoLite()) {
           goLite();
         } else if (!lite) {
           whenReady(() => wanted && show());
         }
       } else if (lite) {
         // Opened as a Page: the reading view stays up until the full page replaces it.
-        if (!goFull(readerSeen ? lastReaderAnchor : cover ? readerAnchor() : null)) {
+        if (!goFull(readerSeen ? lastReaderAnchor : cover ? readerAnchor() : null, true)) {
           hide();
         }
+      } else if (styled) {
+        removeStyle();
       } else {
         hide();
       }

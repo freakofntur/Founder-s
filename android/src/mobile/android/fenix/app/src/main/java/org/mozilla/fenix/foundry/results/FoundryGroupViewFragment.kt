@@ -1028,7 +1028,9 @@ private fun WindowPage(
     LaunchedEffect(window.key, show, waitsForSearch) {
         if (show && tabId == null && !waitsForSearch) {
             context.components.core.store.flow().first { it.restoreComplete }
-            tabId = FoundrySearchGroups.ensureTab(context, groupId, window)
+            tabId = FoundrySearchGroups.ensureTab(context, groupId, window).also {
+                if (window.wantsReader) FoundryReader.prepare(context, it)
+            }
         }
     }
     val id = tabId

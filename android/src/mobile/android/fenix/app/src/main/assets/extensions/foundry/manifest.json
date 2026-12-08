@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "2.67",
+  "version": "2.71",
   "content_scripts": [
     {
       "matches": [
