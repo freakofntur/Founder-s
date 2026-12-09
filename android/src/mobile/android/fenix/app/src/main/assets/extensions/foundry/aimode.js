@@ -1168,6 +1168,7 @@
       } catch (e) {
         continue;
       }
+      untranslated(url);
       if (!/^https?:$/.test(url.protocol) || isGoogleHost(url.hostname) || !accept(url)) {
         continue;
       }
@@ -1306,6 +1307,26 @@
    * YouTube redirects www to m on phones, and Foundry's "open in the YouTube app?" check stops that redirect in a
    * window that isn't the selected tab, so go straight to the mobile site.
    */
+  /**
+   * A page as Google Translate serves it (www-site-com.translate.goog/…?_x_tr_sl=en&_x_tr_tl=hi…) becomes the page
+   * itself. Google links some results that way when it guesses the reader wants another language (2026-12-10: an
+   * English search for a recipe got its first result translated into Hindi); the search was in the page's language,
+   * and Google's proxy is one more Google request per page.
+   */
+  function untranslated(url) {
+    const proxy = /^(.+)\.translate\.goog$/.exec(url.hostname);
+    if (!proxy) {
+      return;
+    }
+    // Google writes the site's dots as "-" and its own hyphens as "--".
+    url.hostname = proxy[1].replace(/--/g, "\u0000").replace(/-/g, ".").replace(/\u0000/g, "-");
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.startsWith("_x_tr_")) {
+        url.searchParams.delete(key);
+      }
+    }
+  }
+
   function mobileYouTube(url) {
     if (url.hostname === "youtu.be") {
       const id = url.pathname.slice(1);
@@ -1404,6 +1425,7 @@
         continue;
       }
       const url = new URL(href);
+      untranslated(url);
       if (isGoogleHost(url.hostname) || isNoise(url)) {
         continue;
       }
