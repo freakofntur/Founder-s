@@ -447,9 +447,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     only when swiped to (a real swipe: `KeepOpeningUntilMoved`'s moved flag, not just "row on index 0", which was
     briefly true while a first picture arrived and loaded them early); if the quick read found nothing of their kind
     they load at once (`standInsNeeded`); if nothing has arrived after 12 s (`STAND_IN_WAIT_MS`) the visible
-    stand-in loads. YouTube video windows get a tiny page with just the video's picture
-    (`FoundrySearchGroups.videoPicture`, a `data:` address like U1's copy); YouTube's page (several MB) loads only
-    when the window is opened (`goLive`).
+    stand-in loads. Video windows get a tiny still page (`FoundrySearchGroups.videoPicture`, a `data:` address like
+    U1's copy): YouTube's and Dailymotion's picture; for Facebook, Instagram, TikTok, Vimeo (no picture without their
+    page, which plays the video muted in the window) a play sign and the site's name above the title caption. The
+    video's page (several MB) loads only when the window is opened (`goLive`).
   - **U1** = Google's own answer (calculator, converter, weather, clock, dictionary, translation, stock, flights,
     places, a person's facts, a club's matches) when its "All" page has one before the first web result
     (`aimode.js answerBlocks`: every block before it at each level of the results list, since a sports card can sit in

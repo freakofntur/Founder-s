@@ -555,26 +555,50 @@ object FoundrySearchGroups {
     }
 
     /**
-     * A page with just a YouTube video's picture, for its window (2026-12-09: each video window loaded YouTube's whole
-     * page, several MB, to show a still picture over it; tidy.js videoThumbnail). Null for other videos.
+     * A still page for a video's window, until the video is opened (goLive): a YouTube or Dailymotion video's picture
+     * (2026-12-09: each video window loaded YouTube's whole page, several MB, to show a still picture over it). Other
+     * video sites (Facebook, Instagram, TikTok, Vimeo) give no picture without their page, which plays the video in
+     * the window, muted but downloading (2026-12-10: a Facebook video in U0l1, "Tap to unmute"): a play sign and the
+     * site's name, under the title the Group view writes over video windows. Null for windows that aren't videos.
      */
     private fun videoPicture(window: FoundryWindow): String? {
         if (window.kind != FoundrySource.Kind.VIDEO) return null
         val uri = Uri.parse(window.url)
         val host = uri.host.orEmpty().removePrefix("www.").removePrefix("m.")
-        val id =
+        val path = uri.path.orEmpty()
+        val youtube =
             when (host) {
-                "youtube.com" -> uri.getQueryParameter("v") ?: uri.path?.substringAfter("/shorts/", "")
-                "youtu.be" -> uri.path?.trim('/')
+                "youtube.com" -> uri.getQueryParameter("v") ?: path.substringAfter("/shorts/", "")
+                "youtu.be" -> path.trim('/')
                 else -> null
-            }?.takeIf { YOUTUBE_ID.matches(it) } ?: return null
-        val title = window.title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            }?.takeIf { YOUTUBE_ID.matches(it) }
+        val dailymotion =
+            when (host) {
+                "dailymotion.com" -> path.substringAfter("/video/", "")
+                "dai.ly" -> path.trim('/')
+                else -> null
+            }?.substringBefore('/')?.takeIf { DAILYMOTION_ID.matches(it) }
+        val picture =
+            when {
+                youtube != null -> "https://i.ytimg.com/vi/$youtube/hqdefault.jpg"
+                dailymotion != null -> "https://www.dailymotion.com/thumbnail/video/$dailymotion"
+                else -> null
+            }
+        val style =
+            if (picture != null) {
+                "body{background:#000 url(\"$picture\") center/contain no-repeat}"
+            } else {
+                // In the window's upper part: the Group view writes the video's title over the lower third.
+                "body{height:66%;display:flex;align-items:center;justify-content:center;color:#ddd;" +
+                    "font:600 18px sans-serif;text-align:center}b{display:block;font-size:44px;line-height:1.2}"
+            }
+        val sign = if (picture == null) "<div><b>&#9654;</b>${escape(VIDEO_SITES[host] ?: host)}</div>" else ""
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$title</title><style>" +
-            "html,body{margin:0;height:100%;background:#000}" +
-            "body{background:#000 url(\"https://i.ytimg.com/vi/$id/hqdefault.jpg\") center/contain no-repeat}" +
-            "</style></head><body></body></html>"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escape(window.title)}</title>" +
+            "<style>html,body{margin:0;height:100%;background:#000}$style</style></head><body>$sign</body></html>"
     }
+
+    private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     /** [html] as a page address of its own (base64: the page's "#"s would otherwise end it). */
     private fun pageAddress(html: String): String =
@@ -1052,3 +1076,16 @@ private const val COPY_ADDRESS = "data:text/html;charset=utf-8;base64,"
 
 /** A YouTube video's id. */
 private val YOUTUBE_ID = Regex("""[\w-]{11}""")
+private val DAILYMOTION_ID = Regex("""[A-Za-z0-9]{5,12}""")
+
+/** Video sites' names, for a video window's still page. */
+private val VIDEO_SITES =
+    mapOf(
+        "facebook.com" to "Facebook",
+        "fb.watch" to "Facebook",
+        "instagram.com" to "Instagram",
+        "tiktok.com" to "TikTok",
+        "vimeo.com" to "Vimeo",
+        "x.com" to "X",
+        "twitter.com" to "X",
+    )
