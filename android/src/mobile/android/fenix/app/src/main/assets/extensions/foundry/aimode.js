@@ -53,6 +53,13 @@
   const GIVE_UP_MS = 180000;
   /** The answer counts as finished once its list of sources has held still for this many checks. */
   const STILL_TICKS = 4;
+  /**
+   * An answer that cites nothing counts as finished once the page's words have held still for this many checks, at
+   * least [QUIET_MIN_MS] into the search (2026-12-09: "how does a heat pump work" cited no source, and the app said
+   * "Reading Google's AI answer…" for the full three minutes).
+   */
+  const QUIET_TICKS = 6;
+  const QUIET_MIN_MS = 15000;
   /** How long to keep looking for late cards after the answer is done. */
   const LATE_WATCH_MS = 60000;
   const started = Date.now();
@@ -1343,6 +1350,8 @@
 
   let lastCount = -1;
   let stillTicks = 0;
+  let lastWords = -1;
+  let quietTicks = 0;
   let scrolled = false;
 
   /** The question bubble: the last piece of text on the page that is exactly the query. */
@@ -1534,7 +1543,11 @@
     }
     stillTicks = sources.length === lastCount ? stillTicks + 1 : 0;
     lastCount = sources.length;
-    const finished = sources.length > 0 && stillTicks >= STILL_TICKS;
+    const words = document.body ? document.body.textContent.length : 0;
+    quietTicks = words === lastWords ? quietTicks + 1 : 0;
+    lastWords = words;
+    const citedNothing = sources.length === 0 && quietTicks >= QUIET_TICKS && Date.now() - started >= QUIET_MIN_MS;
+    const finished = (sources.length > 0 && stillTicks >= STILL_TICKS) || citedNothing;
     const timedOut = Date.now() - started >= GIVE_UP_MS;
     if (finished && !revealed) {
       // Before the last word: bring the end of the answer into view, so the cards Google only builds when seen
@@ -1542,6 +1555,7 @@
       revealed = true;
       revealEnd();
       stillTicks = 0;
+      quietTicks = 0;
       setTimeout(tick, TICK_MS);
       return;
     }

@@ -302,6 +302,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                     when {
                                         googleChecks -> GOOGLE_CHECK_TEXT
                                         isReading -> readingStatus(search)
+                                        search.hasNoSources && search.windows.any { it.filler } -> CITED_NOTHING_TEXT
                                         else -> null
                                     },
                                 upperOpening = FoundryRows.UPPER_OPENING,
@@ -1275,8 +1276,11 @@ private const val GOOGLE_CHECK_TEXT = "Google wants to check you're not a robot:
 
 /** Shown in U1 when Google's AI answer cited nothing (yet), instead of an empty space. */
 private const val NO_SOURCES_TEXT =
-    "Google's AI answer hasn't cited any sources. If it does, they'll appear here. Meanwhile: Google's results (U0) " +
-        "and the AI answer (L0)."
+    "Google's AI answer hasn't cited any sources. If it does, they'll appear here. Meanwhile: Google's results (U-1, " +
+        "to the left) and the AI answer (L0)."
+
+/** The status line once Google's AI answer is done and cited nothing: the search's own top results stand in. */
+private const val CITED_NOTHING_TEXT = "Google's AI answer cites no sources; Google's top results stand in"
 
 @Composable
 private fun Placeholder(window: FoundryWindow?, text: String, maxLines: Int = 2) {
