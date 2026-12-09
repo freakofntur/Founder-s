@@ -8,9 +8,10 @@
  * grows and has held still for one check.
  */
 (function () {
-  // Runs once the page's content is in (document_end), not once it has finished loading: Google's pages in the Group
-  // view's windows can keep loading for minutes, and nothing here ran until then (2026-12-09: U0u0 showed plain
-  // Google Images, and U1 never reported its top results).
+  // Runs as the page starts (document_start), not once it has finished loading: Google's pages in the Group view's
+  // windows can keep loading for minutes, and nothing here ran until then (2026-12-09: U0u0 showed plain Google
+  // Images, and U1 never reported its top results). The search's first results are fetched from the very start; the
+  // rest works on timers, as the page fills in.
   // Run once per page, even if the script is injected twice.
   if (window.foundryAiModeRunning) {
     return;
@@ -40,6 +41,7 @@
     return;
   }
   const query = params.get("q") || "";
+  prefetchTops();
   const TICK_MS = 1500;
   const GIVE_UP_MS = 180000;
   /** The answer counts as finished once its list of sources has held still for this many checks. */
@@ -345,6 +347,51 @@
 
 
   /**
+   * The search's own first results, straight away (owner, 2026-12-09: "don't wait for the page to load, just look at
+   * its first result"). From the AI answer's page, which loads first, the three result pages are fetched in the
+   * background and only read, never shown: Google's results (U1's fallback), Google on youtube.com (U0l1's) and Google
+   * Images of flickr.com photos (U0u1's). Their own windows still report too, in case these fail.
+   */
+  function prefetchTops() {
+    const q = params.get("q") || "";
+    const look = async (address, kind, find) => {
+      let sources = [];
+      let failure = "";
+      let lastDoc = null;
+      try {
+        const response = await fetch(address, { credentials: "include", headers: { Accept: "text/html" } });
+        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+        lastDoc = doc;
+        sources = await find(doc);
+      } catch (e) {
+        failure = String(e);
+      }
+      browser.runtime.sendNativeMessage("foundry", {
+        type: "top-results",
+        kind,
+        query: q,
+        sources,
+        debug: sources.length
+          ? "fetched ahead"
+          : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : ""),
+      });
+    };
+    const search = text => "https://www.google.com/search?udm=14&q=" + encodeURIComponent(text);
+    look(search(q), "page", topPages);
+    look(search(q + " site:youtube.com"), "video", topVideos);
+    look("https://www.google.com/search?udm=2&tbs=itp:photo&q=" + encodeURIComponent(q + " site:flickr.com"), "image", topImages);
+  }
+
+  /** What a fetched results page holds, for the log when nothing was found in it. */
+  function describe(doc) {
+    const headings = [...doc.querySelectorAll('h3, [role="heading"]')].slice(0, 5).map(h => {
+      const link = h.closest("a[href]") || h.parentElement?.closest("div")?.querySelector("a[href]");
+      return h.textContent.trim().slice(0, 30) + " → " + (link?.getAttribute("href") || "-").slice(0, 50);
+    });
+    return ` | ${doc.querySelectorAll("a[href]").length} links | ${headings.join(" | ")} | redirect ${followGoto.last || "-"}`;
+  }
+
+  /**
    * The top results of the search's own Google window (U1) or Google Images window (U0u0), sent to the app a few
    * times as the page fills in. The app uses them where the AI answer cites nothing of that kind (owner, 2026-12-09:
    * "give at least U2, U0u1, U0l1 even if we don't get any source").
@@ -419,13 +466,15 @@
         try {
           const response = await fetch(href, { credentials: "include", signal: controller.signal });
           const landed = new URL(response.url);
-          followGoto.last = response.status + " " + landed.href.slice(0, 70);
+          followGoto.last = response.status + " " + landed.href.slice(0, 160);
           if (!isGoogleHost(landed.hostname)) {
             found = landed.href;
             controller.abort();
           } else {
             // A small page that jumps on by script: the first address in it that isn't Google's own.
-            const clean = (await response.text())
+            const body = await response.text();
+            followGoto.last += " | " + body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200);
+            const clean = body
               .slice(0, 200000)
               .replace(/\\x3d/gi, "=")
               .replace(/\\x26/gi, "&")
@@ -465,23 +514,23 @@
   }
 
   /** Google's top results that are plain pages (not Google's own, not videos or pictures). */
-  function topPages() {
-    return topLinks(url => kindOf(url) === "page" && !/(^|\.)youtube\.com$/.test(url.hostname));
+  function topPages(doc = document) {
+    return topLinks(url => kindOf(url) === "page" && !/(^|\.)youtube\.com$/.test(url.hostname), doc);
   }
 
   /** Google's top results on youtube.com that are videos (not Shorts), on YouTube's mobile site. */
-  function topVideos() {
-    return topLinks(url => kindOf(url) === "video" && !url.pathname.startsWith("/shorts/"));
+  function topVideos(doc = document) {
+    return topLinks(url => kindOf(url) === "video" && !url.pathname.startsWith("/shorts/"), doc);
   }
 
   /**
    * Google's top results that [accept] takes, first three, in Google's order. Their redirects are followed all at
    * once.
    */
-  async function topLinks(accept) {
+  async function topLinks(accept, doc = document) {
     const candidates = [];
     // A result is a link with a heading in it.
-    for (const anchor of document.querySelectorAll("a[href]")) {
+    for (const anchor of doc.querySelectorAll("a[href]")) {
       if (candidates.length >= 8) {
         break;
       }
@@ -492,7 +541,7 @@
     }
     // Some layouts put the heading beside the link: any outside link with some words.
     if (!candidates.length) {
-      for (const anchor of document.querySelectorAll("a[href]")) {
+      for (const anchor of doc.querySelectorAll("a[href]")) {
         if (candidates.length >= 8) {
           break;
         }
@@ -529,11 +578,11 @@
    * Google Images' top pictures, as the pictures themselves: Google's link to the full picture if it has one, else
    * the picture its page shows for sharing (og:image; one small fetch), else Google's own copy.
    */
-  async function topImages() {
+  async function topImages(doc = document) {
     const out = [];
     // Google keeps each result's full-size picture in the page's data as ["https://…", height, width]; the tiles
     // themselves have no links (a viewer opens by script).
-    for (const script of document.scripts) {
+    for (const script of doc.scripts) {
       const text = script.textContent;
       if (out.length >= 2 || !text || text.length < 200) {
         continue;
@@ -559,7 +608,7 @@
     if (out.length) {
       return out;
     }
-    for (const img of document.images) {
+    for (const img of doc.images) {
       if (out.length >= 2) {
         break;
       }

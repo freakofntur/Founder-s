@@ -469,7 +469,7 @@ object FoundrySearchGroups {
     @MainThread
     fun watchAnswer(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
-        FoundryAiMode.watch(app.components.core.engine, session) { sources, done ->
+        FoundryAiMode.watch(app.components.core.engine, session, onTop = { kind, sources -> takeTop(app, groupId, kind, sources) }) { sources, done ->
             addSources(app, groupId, sources)
             if (done) stopReading(groupId)
         }
@@ -482,12 +482,16 @@ object FoundrySearchGroups {
     @MainThread
     fun watchTop(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
-        FoundryAiMode.watchTop(app.components.core.engine, session) { kind, sources ->
-            val byKind = tops.getOrPut(groupId) { HashMap() }
-            if (kind !in byKind) {
-                byKind[kind] = sources.first()
-                fill(app, groupId)
-            }
+        FoundryAiMode.watchTop(app.components.core.engine, session) { kind, sources -> takeTop(app, groupId, kind, sources) }
+    }
+
+    /** The first of the search's own results for [kind], wherever it was read first; the first report is kept. */
+    @MainThread
+    private fun takeTop(context: Context, groupId: String, kind: FoundrySource.Kind, sources: List<FoundrySource>) {
+        val byKind = tops.getOrPut(groupId) { HashMap() }
+        if (kind !in byKind) {
+            byKind[kind] = sources.first()
+            fill(context, groupId)
         }
     }
 

@@ -411,18 +411,27 @@ class FoundryGroupViewFragment : DialogFragment() {
                 listOf(images to rows.upper, videos to rows.lower).filter { it.second.isNotEmpty() }.forEach { (state, windows) ->
                     key(state) {
                         val shown by mostlyVisible(state)
-                        val area = remember { Any() }
-                        DisposableEffect(outer) { onDispose { outer?.areas?.remove(area) } }
-                        Column(
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .onGloballyPositioned { outer?.areas?.set(area, it.boundsInRoot()) },
-                        ) {
-                            WindowRow(state = state, pageSize = PageSize.Fill, modifier = Modifier.weight(1f), edge = 0.dp) { i ->
+                        val windowsArea = remember { Any() }
+                        val dotsArea = remember { Any() }
+                        DisposableEffect(outer) {
+                            onDispose {
+                                outer?.areas?.remove(windowsArea)
+                                outer?.areas?.remove(dotsArea)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            WindowRow(
+                                state = state,
+                                pageSize = PageSize.Fill,
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
+                                edge = 0.dp,
+                            ) { i ->
                                 Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize(), onTap = open)
                             }
-                            RowDots(state = state, count = windows.size, shown = shown)
+                            RowDots(state = state, count = windows.size, shown = shown) { outer?.areas?.set(dotsArea, it) }
                         }
                     }
                 }
@@ -631,6 +640,8 @@ private fun RowDots(
     shown: Set<Int>,
     tinted: Int = -1,
     tint: Color = Color.Unspecified,
+    /** Told where the dots take touches, on screen (U0 leaves swipes there to its own rows). */
+    area: ((Rect) -> Unit)? = null,
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val scope = rememberCoroutineScope()
@@ -641,29 +652,36 @@ private fun RowDots(
         val start = (width - (count * slot - gap)) / 2
         return ((x - start) / slot).toInt().coerceIn(0, count - 1)
     }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(DOT_TOUCH_HEIGHT)
-                .offset(y = -GAP / 2)
-                .pointerInput(count, state) {
-                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
-                }
-                .pointerInput(count, state) {
-                    detectHorizontalDragGestures { change, _ ->
-                        change.consume()
-                        val i = indexAt(change.position.x, size.width)
-                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
-                    }
-                },
-        horizontalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+    // Only the dots (and a little beyond the end ones) take touches; the rest of the line is left to what is under
+    // it, so U0's frame and the rows can be grabbed beside the dots (owner, 2026-12-09).
+    Box(
+        modifier = Modifier.fillMaxWidth().height(DOT_TOUCH_HEIGHT).offset(y = -GAP / 2),
+        contentAlignment = Alignment.Center,
     ) {
-        repeat(count) { i ->
-            val lit = if (i == tinted) tint else onSurface
-            val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
-            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .onGloballyPositioned { area?.invoke(it.boundsInRoot()) }
+                    .pointerInput(count, state) {
+                        detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
+                    }
+                    .pointerInput(count, state) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val i = indexAt(change.position.x, size.width)
+                            if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                        }
+                    }
+                    .padding(horizontal = DOT_END),
+            horizontalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(count) { i ->
+                val lit = if (i == tinted) tint else onSurface
+                val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
+                Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
+            }
         }
     }
 }
@@ -673,6 +691,9 @@ private val DOT_GAP = 10.dp
 
 /** Height of the strip that takes taps and slides on the dots. */
 private val DOT_TOUCH_HEIGHT = 20.dp
+
+/** How far past the end dots a touch still counts as on the dots. */
+private val DOT_END = 12.dp
 
 private val DOT_SIZE = 6.dp
 

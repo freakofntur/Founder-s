@@ -143,7 +143,12 @@ object FoundryAiMode {
      * finished or given up.
      */
     @MainThread
-    fun watch(engine: Engine, session: EngineSession, onSources: (List<FoundrySource>, done: Boolean) -> Unit) {
+    fun watch(
+        engine: Engine,
+        session: EngineSession,
+        onTop: ((FoundrySource.Kind, List<FoundrySource>) -> Unit)? = null,
+        onSources: (List<FoundrySource>, done: Boolean) -> Unit,
+    ) {
         // One listener per page: the search start and the L0 window both ask, and two listeners made every message
         // arrive twice (registering is not visible to hasContentMessageHandler straight away, so keep our own list).
         if (!watched.add(session)) return
@@ -156,6 +161,11 @@ object FoundryAiMode {
                         val json = message as? JSONObject ?: return null
                         if (json.optString("type") == "aimode-debug") {
                             Log.i(LOG_TAG, "AI Mode reader found nothing yet: ${json.optJSONObject("info")}")
+                            return null
+                        }
+                        // The search's own first results, fetched ahead by the answer's page (see aimode.js).
+                        if (json.optString("type") == "top-results") {
+                            parseTop(json)?.let { (kind, sources) -> main.post { onTop?.invoke(kind, sources) } }
                             return null
                         }
                         if (!progress.getOrPut(session) { Progress() }.takes(json)) return null
@@ -184,32 +194,32 @@ object FoundryAiMode {
                 object : MessageHandler {
                     override fun onMessage(message: Any, source: EngineSession?): Any? {
                         val json = message as? JSONObject ?: return null
-                        if (json.optString("type") != "top-results") return null
-                        val kind =
-                            when (json.optString("kind")) {
-                                "video" -> FoundrySource.Kind.VIDEO
-                                "image" -> FoundrySource.Kind.IMAGE
-                                else -> FoundrySource.Kind.PAGE
-                            }
-                        val list = json.optJSONArray("sources") ?: return null
-                        val sources =
-                            (0 until list.length()).mapNotNull { i ->
-                                val item = list.optJSONObject(i) ?: return@mapNotNull null
-                                val url =
-                                    item.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
-                                FoundrySource(url = url, title = item.optString("title"), kind = kind)
-                            }
-                        val debug = json.optString("debug")
-                        Log.i(
-                            LOG_TAG,
-                            "Top ${kind.name.lowercase()} results: ${sources.joinToString { it.url }} $debug".trim(),
-                        )
-                        if (sources.isNotEmpty()) main.post { onTop(kind, sources) }
+                        parseTop(json)?.let { (kind, sources) -> main.post { onTop(kind, sources) } }
                         return null
                     }
                 },
             )
         }
+    }
+
+    /** A "top-results" message: its kind and its sources, logged; null if it isn't one or holds none. */
+    private fun parseTop(json: JSONObject): Pair<FoundrySource.Kind, List<FoundrySource>>? {
+        if (json.optString("type") != "top-results") return null
+        val kind =
+            when (json.optString("kind")) {
+                "video" -> FoundrySource.Kind.VIDEO
+                "image" -> FoundrySource.Kind.IMAGE
+                else -> FoundrySource.Kind.PAGE
+            }
+        val list = json.optJSONArray("sources") ?: return null
+        val sources =
+            (0 until list.length()).mapNotNull { i ->
+                val item = list.optJSONObject(i) ?: return@mapNotNull null
+                val url = item.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                FoundrySource(url = url, title = item.optString("title"), kind = kind)
+            }
+        Log.i(LOG_TAG, "Top ${kind.name.lowercase()} results: ${sources.joinToString { it.url }} ${json.optString("debug")}".trim())
+        return if (sources.isEmpty()) null else kind to sources
     }
 
     private fun parse(message: Any): List<FoundrySource>? {
