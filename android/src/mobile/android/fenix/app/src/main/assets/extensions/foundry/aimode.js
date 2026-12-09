@@ -154,7 +154,7 @@
   function isNoise(url) {
     return (
       /(^|\.)(ytimg\.com|ggpht\.com|fbcdn\.net|twimg\.com)$/.test(url.hostname) ||
-      url.hostname === "lookaside.instagram.com" ||
+      url.hostname.startsWith("lookaside.") ||
       url.pathname === "/"
     );
   }
@@ -1083,9 +1083,12 @@
         }
         const height = Number(match[2]);
         const width = Number(match[3]);
-        // Not a Flickr member's profile picture (2026-12-09: a stranger's face for "100 eur to inr").
+        // Not a Flickr member's profile picture (2026-12-09: a stranger's face for "100 eur to inr"), nor a link only
+        // Google's crawler is shown the picture at (lookaside.instagram.com, lookaside.fbsbx.com: a browser gets the
+        // post's login page; 2026-12-10, "5 feet 8 inches in cm").
         if (
           isGoogleHost(url.hostname) ||
+          url.hostname.startsWith("lookaside.") ||
           height < 200 ||
           width < 200 ||
           url.pathname.includes("/buddyicons/") ||
