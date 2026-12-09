@@ -1127,7 +1127,21 @@
 
   /** Google's top results on youtube.com that are videos (not Shorts), on YouTube's mobile site. */
   function topVideos(doc = document) {
-    return topLinks(url => kindOf(url) === "video" && !url.pathname.startsWith("/shorts/"), doc);
+    return topLinks(url => kindOf(url) === "video" && !url.pathname.startsWith("/shorts/"), doc, videoFirst);
+  }
+
+  /**
+   * How likely a result card is a video, by its words, before its link is followed (each costs a request to Google,
+   * and only three are followed): a video's card says "YouTube · channel · 5.6L+ views · 2 months ago"; a channel's
+   * says "followers", a hashtag page or a post says neither (2026-12-10: "holi 2027" spent all three on a hashtag
+   * page and Shorts). 0 comes first.
+   */
+  function videoFirst(anchor) {
+    const text = visibleText(anchor);
+    if (/\b(followers|subscribers)\b|#shorts\b/i.test(text)) {
+      return 2;
+    }
+    return /\bviews\b/i.test(text) ? 0 : 1;
   }
 
   /**
@@ -1135,8 +1149,8 @@
    * 2026-12-09: one instance before the AI's sources). Google's redirects are followed one at a time, stopping at the
    * first result that fits: many at once, for every search, is what sets off Google's "unusual traffic" check.
    */
-  async function topLinks(accept, doc = document) {
-    const candidates = [];
+  async function topLinks(accept, doc = document, rank = null) {
+    let candidates = [];
     // A result is a link with a heading in it.
     for (const anchor of doc.querySelectorAll("a[href]")) {
       if (candidates.length >= 8) {
@@ -1144,8 +1158,15 @@
       }
       const heading = anchor.querySelector('h3, [role="heading"]');
       if (heading && !anchor.closest(notResults()) && !inGoogleStrip(anchor, doc)) {
-        candidates.push([anchor.getAttribute("href") || "", heading.textContent]);
+        candidates.push([anchor.getAttribute("href") || "", heading.textContent, anchor]);
       }
+    }
+    // The likelier ones first, in Google's order otherwise (a stable sort).
+    if (rank) {
+      candidates = candidates
+        .map((candidate, i) => [rank(candidate[2]), i, candidate])
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+        .map(ranked => ranked[2]);
     }
     // Some layouts put the heading beside the link: any outside link with some words.
     if (!candidates.length) {
