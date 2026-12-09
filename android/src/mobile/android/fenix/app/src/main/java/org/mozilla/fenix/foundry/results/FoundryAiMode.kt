@@ -147,6 +147,10 @@ object FoundryAiMode {
                 object : MessageHandler {
                     override fun onMessage(message: Any, source: EngineSession?): Any? {
                         val json = message as? JSONObject ?: return null
+                        if (json.optString("type") == "aimode-debug") {
+                            Log.i(LOG_TAG, "AI Mode reader found nothing yet: ${json.optJSONObject("info")}")
+                            return null
+                        }
                         if (!progress.getOrPut(session) { Progress() }.takes(json)) return null
                         val sources = parse(message) ?: return null
                         val done = json.optBoolean("done")

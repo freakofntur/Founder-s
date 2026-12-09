@@ -1167,12 +1167,18 @@ private fun AskCard(window: FoundryWindow, query: String, onAsk: (FoundryWindow)
     }
 }
 
-/** The progress line while Google's answer is being read: how many sources it has cited so far. */
+/**
+ * The progress line while Google's answer is being read: how many sources the answer itself has cited so far, not
+ * counting the search's own Google Images and YouTube windows or the fillers standing in (owner, 2026-12-09: "it says
+ * 5, what are they?" and none were the answer's).
+ */
 private fun readingStatus(search: FoundrySearchGroup): String {
-    val count = search.windows.count { it.role == FoundryWindow.Role.SOURCE }
-    return when (count) {
-        0 -> "Reading Google's AI answer…"
-        1 -> "Reading Google's AI answer… 1 source so far"
+    val sources = search.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn }
+    val count = sources.count { !it.filler }
+    return when {
+        count == 0 && sources.any { it.filler } -> "Reading Google's AI answer… none cited yet; Google's top results stand in"
+        count == 0 -> "Reading Google's AI answer…"
+        count == 1 -> "Reading Google's AI answer… 1 source so far"
         else -> "Reading Google's AI answer… $count sources so far"
     }
 }

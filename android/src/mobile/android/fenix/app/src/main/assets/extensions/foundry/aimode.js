@@ -888,8 +888,52 @@
     })();
   }
 
+  /**
+   * The answer has had its time but no source was found: tell the app (logcat, tag FoundryAiMode) what the page holds,
+   * to see what Google changed (2026-12-09: on the owner's phone the answer gave none of the sources the emulator gets).
+   */
+  let diagnosed = false;
+  function diagnose() {
+    const html = document.documentElement.innerHTML;
+    const links = [...document.querySelectorAll("a[href]")];
+    const external = links.filter(a => {
+      try {
+        return !isGoogleHost(new URL(a.href).hostname);
+      } catch (e) {
+        return false;
+      }
+    });
+    const named = el => (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const info = {
+      comments: (html.match(/<!--/g) || []).length,
+      citationData: (html.match(/TgQPHd/g) || []).length,
+      pipes: (html.match(/\|\|\|/g) || []).length,
+      links: links.length,
+      external: external.length,
+      goto: links.filter(a => /\/goto\?/.test(a.getAttribute("href") || "")).length,
+      labelled: document.querySelectorAll('[aria-label*=", "]').length,
+      videoCards: document.querySelectorAll('a[aria-label*=", video" i]').length,
+      signedIn: !!document.querySelector('a[href*="SignOutOptions"], [aria-label*="Google Account"]'),
+      words: (document.body?.innerText || "").split(/\s+/).length,
+      firstExternal: external.slice(0, 3).map(a => a.href.slice(0, 80)),
+      sample: (html.match(/<!--[^>]{0,40}\|\|\|[\s\S]{0,100}/) || [""])[0].slice(0, 140),
+      dataUrls: (html.match(/data-[a-z-]+="https?:\/\/(?!www\.google)[^"]{5,80}"/g) || []).slice(0, 3),
+      chips: [...document.querySelectorAll('[role="button"], button')]
+        .filter(b => /source|link|\+\d/i.test(named(b)))
+        .slice(0, 6)
+        .map(named),
+    };
+    browser.runtime.sendNativeMessage("foundry", { type: "aimode-debug", info });
+  }
+
   function tick() {
     const sources = collect();
+    if (!diagnosed && sources.length === 0 && Date.now() - started > 30000) {
+      diagnosed = true;
+      try {
+        diagnose();
+      } catch (e) {}
+    }
     stillTicks = sources.length === lastCount ? stillTicks + 1 : 0;
     lastCount = sources.length;
     const finished = sources.length > 0 && stillTicks >= STILL_TICKS;
