@@ -37,7 +37,6 @@
   /** The reading view's content (its shadow root is closed), for keeping the reading position. */
   let coverPage = null;
   let refresh = null;
-  const AI_REFRESH_MS = 2000;
 
   /*
    * Lite mode (owner, 2026-12-06: "render the reader view before the page"). A page that starts loading in a Group view
@@ -584,8 +583,8 @@
     }
     if (!read()) {
       if (AI_MODE) {
-        // The answer hasn't arrived yet: look again shortly.
-        setTimeout(() => wanted && show(), AI_REFRESH_MS);
+        // The answer hasn't arrived yet: look again as soon as the page changes (a fixed 2 s beat cost up to 2 s).
+        onPageChange(() => wanted && show());
       } else {
         // Not an article (at least not yet): show the page itself.
         removeCurtain();
@@ -598,16 +597,19 @@
     const body = makeCover(found);
     if (AI_MODE) {
       tellAnswer(body);
-      // Follow the answer while it streams in.
+      reportShown("ai");
+      // Follow the answer while it streams in: on each change of the page (at most every 400 ms), until it has held
+      // still for a while (it used to be read again every 2 s, for good).
       let shown = body.innerHTML.length;
-      refresh = setInterval(() => {
+      const follow = () => {
         const now = aiAnswer();
         if (now && now.content.length !== shown) {
           shown = now.content.length;
           fill(body, now.content);
           tellAnswer(body);
         }
-      }, AI_REFRESH_MS);
+      };
+      refresh = followChanges(follow);
     }
     savedOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
@@ -652,6 +654,44 @@
     tidy(template.content);
     body.replaceChildren(template.content);
   }
+
+  /** Calls [action] once, soon after the page next changes. */
+  function onPageChange(action) {
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      setTimeout(action, 150);
+    });
+    observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  }
+
+  /**
+   * Calls [action] after each change of the page, at most every 400 ms, until the page has held still for 8 s.
+   * Returns an id for clearInterval-like stopping (see hide()).
+   */
+  function followChanges(action) {
+    let pending = 0;
+    let lastChange = Date.now();
+    const observer = new MutationObserver(() => {
+      lastChange = Date.now();
+      if (!pending) {
+        pending = setTimeout(() => {
+          pending = 0;
+          action();
+        }, 400);
+      }
+    });
+    observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    const idle = setInterval(() => {
+      if (Date.now() - lastChange > 8000) {
+        observer.disconnect();
+        clearInterval(idle);
+        action();
+      }
+    }, 2000);
+    followers.set(idle, observer);
+    return idle;
+  }
+  const followers = new Map();
 
   /** L0: the opening of the AI answer goes to the app, for the source windows to find the passages behind it. */
   let toldAnswer = "";
@@ -1324,6 +1364,8 @@
     window.visualViewport?.removeEventListener("resize", place);
     window.visualViewport?.removeEventListener("scroll", place);
     clearInterval(refresh);
+    followers.get(refresh)?.disconnect();
+    followers.delete(refresh);
     refresh = null;
     if (fade) {
       const leaving = cover;

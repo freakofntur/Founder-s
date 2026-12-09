@@ -80,6 +80,10 @@ data class FoundryWindow(
     val isAskWindow: Boolean
         get() = role == Role.CLAUDE || role == Role.CHATGPT
 
+    /** Whether the page shows as a reading view in its window: not a video site, a social post or a thread. */
+    val readsInWindow: Boolean
+        get() = !NO_READING_VIEW.containsMatchIn(Uri.parse(url).host.orEmpty())
+
     /** U0u0 or U0l0: Google Images or YouTube's video search for the search, kept as windows of their own. */
     val isStandIn: Boolean
         get() = key.startsWith(FALLBACK)
@@ -170,7 +174,11 @@ data class FoundrySearchGroup(
                 .shownOnce()
         }
 
-        val pages = kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }.inOrder()
+        // Pages that read in the window come before videos, social posts and threads, which have no reading view
+        // (owner, 2026-12-09: every swipe to get past one counts).
+        val pages =
+            kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }
+                .inOrder { rest -> rest.sortedBy { !it.readsInWindow } }
         // U1 is always the search's images and videos, as one window that opens into their own view (owner,
         // 2026-12-06): as single windows in the lower row they looked good but didn't help. When the answer cites
         // none, Google's own Images and Videos results stand in (see [mediaRows]).
@@ -290,6 +298,13 @@ private const val VIDEOS = "videos"
 val MEDIA_WINDOW = FoundryWindow(key = "media", role = FoundryWindow.Role.MEDIA, url = "", title = "Images and videos")
 
 private val GOOGLE_HOST = Regex("""(www\.)?google\.[a-z.]+""")
+
+/** Sites whose pages don't read in a window: videos, social posts and threads. */
+private val NO_READING_VIEW =
+    Regex(
+        """(^|\.)(youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com|""" +
+            """reddit\.com|pinterest\.[a-z.]+|threads\.net)$""",
+    )
 
 /**
  * What the browser's own tab group holds right now, for laying out a search group by it.

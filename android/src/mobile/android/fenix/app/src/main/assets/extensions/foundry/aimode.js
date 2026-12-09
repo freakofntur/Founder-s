@@ -821,7 +821,11 @@
     const weight = source => cited.get(source.key) || 0;
     const pages = sources.filter(source => source.kind === "page");
     const order = new Map(pages.map((source, index) => [source, index]));
-    pages.sort((a, b) => weight(b) - weight(a) || order.get(a) - order.get(b));
+    // Pages you can read in the window come first: a video, a social post or a thread the answer cites in its text
+    // has no reading view, and each one ahead of an article cost a swipe (owner, 2026-12-09: the key index is the
+    // clicks between a search and what you wanted). Then the answer's own order: most cited first.
+    const noReadingView = source => (/(^|\.)(youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com|reddit\.com|pinterest\.[a-z.]+|threads\.net)$/.test(new URL(source.url).hostname) ? 1 : 0);
+    pages.sort((a, b) => noReadingView(a) - noReadingView(b) || weight(b) - weight(a) || order.get(a) - order.get(b));
     let next = 0;
     return sources
       .map(source => (source.kind === "page" ? pages[next++] : source))
