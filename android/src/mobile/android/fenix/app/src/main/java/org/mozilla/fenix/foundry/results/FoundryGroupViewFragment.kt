@@ -254,6 +254,17 @@ class FoundryGroupViewFragment : DialogFragment() {
                 val search = searchGroups?.get(groupId)
                 val readingIds by FoundrySearchGroups.reading.collectAsState()
                 val isReading = groupId in readingIds
+                // Google's "unusual traffic" check in place of the AI answer: say so, as the search waits on it.
+                val aiTabId = search?.windows?.firstOrNull { it.role == FoundryWindow.Role.AI_MODE }?.tabId
+                val aiUrl by produceState<String?>(initialValue = null, aiTabId) {
+                    if (aiTabId == null) return@produceState
+                    context.components.core.store
+                        .flow()
+                        .map { it.findTab(aiTabId)?.content?.url }
+                        .distinctUntilChanged()
+                        .collect { value = it }
+                }
+                val googleChecks = aiUrl?.let { GOOGLE_CHECK.containsMatchIn(it) } == true
                 val tabs by produceState<FoundryGroupTabs?>(initialValue = null, groupId) {
                     FoundrySearchGroups.tabsOf(context, groupId).collect { value = it }
                 }
@@ -287,7 +298,12 @@ class FoundryGroupViewFragment : DialogFragment() {
                             GroupView(
                                 groupId = groupId,
                                 rows = search.rows(tabs),
-                                status = if (isReading) readingStatus(search) else null,
+                                status =
+                                    when {
+                                        googleChecks -> GOOGLE_CHECK_TEXT
+                                        isReading -> readingStatus(search)
+                                        else -> null
+                                    },
                                 upperOpening = FoundryRows.UPPER_OPENING,
                                 lowerOpening = FoundryRows.LOWER_OPENING,
                                 // Fillers give every row something, so a search no longer jumps to Google's
@@ -297,7 +313,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
                                     if (window?.role == FoundryWindow.Role.MEDIA) {
-                                        MediaWindow(search.mediaRows(tabs), isShown, search.query, modifier)
+                                        MediaWindow(search.mediaRows(tabs), isShown, search.query, search.created, modifier)
                                     } else {
                                         Window(
                                             window,
@@ -376,7 +392,7 @@ class FoundryGroupViewFragment : DialogFragment() {
      * open on the answer's first image and video (U0u1, U0l1); Google Images and YouTube's search are one swipe back.
      */
     @Composable
-    private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
+    private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, created: Long, modifier: Modifier) {
         val outer = LocalNestedRows.current
         // U0 and its own view share one remembered position, so each opens where the other was left (owner,
         // 2026-12-06).
@@ -395,6 +411,15 @@ class FoundryGroupViewFragment : DialogFragment() {
         // A tap anywhere on U0 (its windows, its frame or the space between them, not its dots) opens U0's own view at
         // the image and video it shows now.
         val open = { showMedia(true, images.currentPage, videos.currentPage) }
+        // U0u1 and U0l1 load before U0u0 and U0l0 (owner, 2026-12-09): early in a search the stand-ins wait, as their
+        // first results (fetched ahead) usually arrive within seconds and take the opening place; a stand-in loads once
+        // the wait is over, or when it is swiped to.
+        var standInsMayLoad by remember { mutableStateOf(System.currentTimeMillis() - created > STAND_IN_WAIT_MS) }
+        LaunchedEffect(Unit) {
+            val left = STAND_IN_WAIT_MS - (System.currentTimeMillis() - created)
+            if (left > 0) delay(left)
+            standInsMayLoad = true
+        }
         // U0 is a tile like the others, in a frame of its own (owner, 2026-12-09): swipes that start on its images or
         // videos (or their dots) move that inner row; swipes on the frame, or between the rows, move the U row, so U0
         // can be swiped along from any dot.
@@ -429,7 +454,9 @@ class FoundryGroupViewFragment : DialogFragment() {
                                         .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
                                 edge = 0.dp,
                             ) { i ->
-                                Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize(), onTap = open)
+                                // A stand-in (index 0) loads after the wait, or once it is swiped to past the first.
+                                val loads = i != 0 || standInsMayLoad || (windows.size > 1 && state.currentPage == 0)
+                                Window(windows[i], isShown && i in shown && loads, query, Modifier.fillMaxSize(), onTap = open)
                             }
                             RowDots(state = state, count = windows.size, shown = shown) { outer?.areas?.set(dotsArea, it) }
                         }
@@ -540,6 +567,9 @@ private val GAP = 10.dp
  * exactly at the panel's edges and don't show (owner, 2026-12-01: no slivers at the edges).
  */
 private val EDGE = GAP
+
+/** How long, from the start of a search, U0u0 and U0l0 wait for U0u1 and U0l1 to load first. */
+private const val STAND_IN_WAIT_MS = 12_000L
 
 /** U0's frame around its images and videos, and the space between them: where a swipe moves the U row. */
 private val MEDIA_FRAME = 10.dp
@@ -1217,7 +1247,7 @@ private fun AskCard(window: FoundryWindow, query: String, onAsk: (FoundryWindow)
  * 5, what are they?" and none were the answer's).
  */
 private fun readingStatus(search: FoundrySearchGroup): String {
-    val sources = search.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn }
+    val sources = search.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn && !it.panel }
     val count = sources.count { !it.filler }
     return when {
         count == 0 && sources.any { it.filler } -> "Reading Google's AI answer… none cited yet; Google's top results stand in"
@@ -1226,6 +1256,11 @@ private fun readingStatus(search: FoundrySearchGroup): String {
         else -> "Reading Google's AI answer… $count sources so far"
     }
 }
+
+/** Google's "unusual traffic" check (a CAPTCHA) instead of the page asked for. */
+private val GOOGLE_CHECK = Regex("""^https://www\.google\.[a-z.]+/sorry/""")
+
+private const val GOOGLE_CHECK_TEXT = "Google wants to check you're not a robot: tap L0"
 
 /** Shown in U1 when Google's AI answer cited nothing (yet), instead of an empty space. */
 private const val NO_SOURCES_TEXT =
@@ -1397,13 +1432,22 @@ private fun label(window: FoundryWindow): String =
         FoundryWindow.Role.GOOGLE -> "Google results"
         FoundryWindow.Role.CLAUDE, FoundryWindow.Role.CHATGPT -> window.title
         FoundryWindow.Role.SOURCE ->
-            when (window.kind) {
-                FoundrySource.Kind.VIDEO -> "Video · ${host(window.url)}"
-                FoundrySource.Kind.IMAGE -> "Image · ${host(window.url)}"
-                FoundrySource.Kind.PAGE -> host(window.url)
+            when {
+                window.panel -> "Google's own answer"
+                // U0u0 and U0l0 wait while U0u1 and U0l1 load first.
+                window.isStandIn && window.kind == FoundrySource.Kind.VIDEO -> "Finding videos…"
+                window.isStandIn -> "Finding pictures…"
+                else -> sourceLabel(window)
             }
         FoundryWindow.Role.TAB -> window.title.ifBlank { host(window.url) }
         FoundryWindow.Role.MEDIA -> window.title
+    }
+
+private fun sourceLabel(window: FoundryWindow): String =
+    when (window.kind) {
+        FoundrySource.Kind.VIDEO -> "Video · ${host(window.url)}"
+        FoundrySource.Kind.IMAGE -> "Image · ${host(window.url)}"
+        FoundrySource.Kind.PAGE -> host(window.url)
     }
 
 private fun host(url: String): String = Uri.parse(url).host.orEmpty().removePrefix("www.").removePrefix("m.")

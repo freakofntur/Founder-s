@@ -233,6 +233,11 @@ in the home folder, with no Homebrew and no sudo:
     `emulator-5554`. Use `-gpu swiftshader_indirect`: with `-gpu host`, Gecko's web content draws black. Launch
     Foundry with `am start -n org.mozilla.fenix.debug/org.mozilla.fenix.HomeActivity`; `monkey` can pick the debug
     build's LeakCanary launcher instead.
+    - RAM is 4 GB since 2026-12-09 (`hw.ramSize` in `~/.android/avd/Pixel.avd/config.ini`; was 2 GB, which swapped
+      heavily with a few search groups open and made timings meaningless).
+    - Don't `adb reboot` it: the emulator crashed instead, and the next start hung on a hidden "send crash report?"
+      window. If a start hangs after "Vulkan emulation initialized", kill `qemu-system-aarch64`, move
+      `/tmp/android-<user>/emu-crash-*.db` aside and start again.
   - **Owner's phone:** a Nothing Phone (2) on wireless adb, because the USB cable is unreliable. Run
     `~/dev-tools/phone-connect.sh` before every install.
     - If it reports that the phone isn't connected, stop and ask the owner for the port shown on the phone's Wireless
@@ -421,6 +426,23 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     search groups with no open tabs, and normal groups that had tabs and have none left, open or closed (closing a
     group only hides it; its tabs stay open). A normal group with no tabs at all is left alone (may be new).
   - Not used: Fenix's own expanded group screen (the Group view replaces it for every group).
+- **Search windows and their load order (owner, 2026-12-09):**
+  - **U-1** = Google's results (`udm=14`), off screen; it loads only when swiped to, or if U1's fallback couldn't be
+    fetched ahead (`FoundrySearchGroups.openGoogleBehind`). L-1 is kept free (owner's plan: a dictionary).
+  - **U0** = a frame with two inner rows: U0u0 = Google Images photos for "<q> site:flickr.com" (`udm=2&tbs=itp:photo`),
+    U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) wait
+    12 s from the search's start (`STAND_IN_WAIT_MS`) so U0x1 loads first; swiping to them loads them at once.
+  - **U1** = Google's own answer (calculator, converter, weather, clock, dictionary, translation, stock, flights,
+    places, a person's facts) when its "All" page has one before the first web result (`aimode.js answerBlocks`,
+    `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads). Shown as Google's own page
+    (`?foundry=panel`) with everything but the answer hidden (`isolatePanel`), so widgets keep working. No reading view.
+  - **Fillers** (one per kind, before the AI's sources): `prefetchTops` on the AI page (runs at `document_start`) reads
+    Google's pages as they download and stops at the first result; Google's `/goto` redirects are followed one at a
+    time, stopping at the first that fits. The answer's own sources push fillers along; one equal to the filler goes
+    first.
+  - **Google's "unusual traffic" check:** a `/sorry/` page or 429 stops all of that page's fetches
+    (`googleSaysWait`). On 2026-12-09 about 25 test searches in a row set it off for the whole home network (the
+    owner's phone too). Test with single searches a minute or more apart; never batch-probe Google.
 
 ## Decision log (confirmed by the owner; don't regress)
 
@@ -508,6 +530,10 @@ Oldest first.
   swipe in Overview dragged tabs into a new group; a tap may have hit "Close all tabs"). Screenshot before every
   gesture, use swipes of 800 ms, and wait for the keyboard (`dumpsys input_method | grep mInputShown=true`) before
   typing.
+
+- **Page scripts that stop early can't use later constants.** `aimode.js` returns early on several kinds of page
+  (Google Images, `udm=14`, U1's answer page); a `const` declared further down is never set there, and any function
+  using it throws (twice on 2026-12-09: `NOT_RESULTS`, `NOT_AN_ANSWER`). Use a function, or declare it at the top.
 
 ## Working with the owner
 

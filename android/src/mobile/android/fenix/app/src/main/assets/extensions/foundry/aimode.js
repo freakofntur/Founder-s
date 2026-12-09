@@ -18,6 +18,9 @@
   }
   window.foundryAiModeRunning = true;
   const params = new URLSearchParams(location.search);
+  // Set once Google answers one of this page's fetches with its "unusual traffic" check (a /sorry/ page, or 429): the
+  // page then fetches nothing more from Google, so it doesn't add to what set the check off (2026-12-09).
+  let googleSaysWait = false;
   // Any Google Images page (U1u0, even if Google dropped our marker on a redirect) gets the compact view; it only
   // shows in small windows, so a full page is unchanged.
   if (params.get("foundry") === "u1" || params.get("udm") === "2") {
@@ -25,6 +28,10 @@
     if (params.get("foundry") === "u1") {
       reportTop("image", topImages);
     }
+    return;
+  }
+  if (params.get("foundry") === "panel") {
+    isolatePanel();
     return;
   }
   if (params.get("udm") === "14") {
@@ -359,10 +366,10 @@
       let failure = "";
       let lastDoc = null;
       try {
-        const response = await fetch(address, { credentials: "include", headers: { Accept: "text/html" } });
-        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-        lastDoc = doc;
-        sources = await find(doc);
+        const read = await readUntilFound(address, find);
+        sources = read.sources;
+        lastDoc = read.doc;
+        failure = `(${Math.round(read.bytes / 1024)} KB read)`;
       } catch (e) {
         failure = String(e);
       }
@@ -371,15 +378,241 @@
         kind,
         query: q,
         sources,
+        // Not "fetched ahead" when Google asked to wait: the app then doesn't load the stand-in window instead.
         debug: sources.length
-          ? "fetched ahead"
-          : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : ""),
+          ? "fetched ahead " + failure
+          : googleSaysWait
+            ? "not fetched: Google asks to check for unusual traffic"
+            : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : ""),
       });
     };
-    const search = text => "https://www.google.com/search?udm=14&q=" + encodeURIComponent(text);
-    look(search(q), "page", topPages);
-    look(search(q + " site:youtube.com"), "video", topVideos);
+    // One read of Google's "All" results gives both its own answer, if it has one (an isolated view of it becomes U1,
+    // owner 2026-12-09), and its first web result (U1's fallback): one request to Google where it was two.
+    let answerLooked = false;
+    look("https://www.google.com/search?q=" + encodeURIComponent(q), "page", async doc => {
+      // The top of the page is complete once its first web result has arrived.
+      if (!firstWebResult(doc)) {
+        return [];
+      }
+      if (!answerLooked) {
+        answerLooked = true;
+        const area = answerArea(doc);
+        if (area) {
+          browser.runtime.sendNativeMessage("foundry", {
+            type: "panel",
+            url: "https://www.google.com/search?foundry=panel&q=" + encodeURIComponent(q),
+            title: area.title,
+            words: area.words,
+          });
+        }
+      }
+      return topPages(doc);
+    });
+    look("https://www.google.com/search?udm=14&q=" + encodeURIComponent(q + " site:youtube.com"), "video", topVideos);
     look("https://www.google.com/search?udm=2&tbs=itp:photo&q=" + encodeURIComponent(q + " site:flickr.com"), "image", topImages);
+  }
+
+  /**
+   * Fetches a results page and reads it as it arrives, stopping the download as soon as [find] finds results in what
+   * has come so far (owner, 2026-12-09: look at the first result without downloading the whole page). Returns the
+   * results, the page as read, and how much was read.
+   */
+  async function readUntilFound(address, find) {
+    if (googleSaysWait) {
+      throw new Error("Google asked to check for unusual traffic");
+    }
+    const response = await withTimeout(fetchAsPage(address), 20000);
+    checkNotBlocked(response);
+    let reader = null;
+    try {
+      reader = response.body.getReader();
+    } catch (e) {
+      // No stream to read: the whole page, then.
+    }
+    if (!reader) {
+      const html = await withTimeout(response.text(), 20000);
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      return { sources: await find(doc), doc, bytes: html.length };
+    }
+    const decoder = new TextDecoder();
+    let html = "";
+    let looked = 0;
+    const stop = setTimeout(() => reader.cancel().catch(() => {}), 20000);
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        const done = chunk.done;
+        // The page's own fetch hands back the page's objects: their fields may need unwrapping (Xrays).
+        const value = chunk.value ?? chunk.wrappedJSObject?.value;
+        if (value) {
+          html += decoder.decode(value, { stream: true });
+        }
+        // Parsing is the costly part: look again every 48 KB, and at the end.
+        if (done || html.length - looked > 49152) {
+          looked = html.length;
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          const sources = await find(doc);
+          if (sources.length || done) {
+            // Found: the rest of the page isn't downloaded.
+            reader.cancel().catch(() => {});
+            return { sources, doc, bytes: html.length };
+          }
+        }
+      }
+    } finally {
+      clearTimeout(stop);
+    }
+  }
+
+  /**
+   * Fetches a Google page as the Google page this runs on would itself: a same-site request with its cookies and its
+   * address as the referrer, like Google's own scripts make, rather than an add-on's bare request (2026-12-09: after a
+   * day of tests Google answered the add-on's requests with its "unusual traffic" check). The add-on's own fetch if
+   * the page's can't be used.
+   */
+  async function fetchAsPage(address) {
+    if (typeof content !== "undefined" && typeof content.fetch === "function") {
+      try {
+        return await content.fetch(address);
+      } catch (e) {
+        // The add-on's own fetch, below.
+      }
+    }
+    return fetch(address, { credentials: "include", headers: { Accept: "text/html" } });
+  }
+
+  /** [promise], or a failure after [ms]. */
+  function withTimeout(promise, ms) {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  /** The results list of a Google "All" page. */
+  function resultsList(doc) {
+    return doc.querySelector("#rso") || doc.querySelector('[role="main"]');
+  }
+
+  /** The page's first web result: a link with a heading going out through Google's redirect or to another site. */
+  function firstWebResult(doc) {
+    return [...doc.querySelectorAll("a[href]")].find(
+      a =>
+        a.querySelector('h3, [role="heading"]') &&
+        /^\/goto\?|^\/url\?|^https?:\/\/(?!(www\.)?google\.)/.test(a.getAttribute("href") || ""),
+    );
+  }
+
+  /**
+   * Whether a block at the top of Google's "All" results, by its words, isn't an answer of Google's own: the AI's (L0
+   * has the AI answer), pictures and videos (U0 has them), more questions and searches, word games, ads. Seen
+   * 2026-12-09 on 15 searches. (A function, not a constant: U1's answer page stops this script before its later
+   * constants are set.)
+   */
+  function notAnAnswer(text) {
+    return /^(•\s*)?(An AI Overview|AI Overview|AI Mode|Thinking|People also|Things to know|You may also|Related searches|Images|Short videos|Videos|Top stories|News|Discussions|Perspectives|What people are saying|Word Coach|Sponsored|Ads\b)/i.test(
+      text,
+    );
+  }
+
+  /**
+   * Google's own answer at the top of its "All" results (a calculator, a dictionary entry, the weather, a person's
+   * facts…): the results list's blocks before its first web result, without the ones that aren't (notAnAnswer),
+   * scripts or empty spacers. Null when there is none.
+   */
+  function answerBlocks(doc) {
+    const list = resultsList(doc);
+    const first = firstWebResult(doc);
+    if (!list || !first || !list.contains(first)) {
+      return null;
+    }
+    let block = first;
+    while (block.parentElement && block.parentElement !== list) {
+      block = block.parentElement;
+    }
+    const blocks = [];
+    for (let el = list.firstElementChild; el && el !== block; el = el.nextElementSibling) {
+      const text = visibleText(el);
+      if (text.split(" ").length < 3 || /^\(function\(|^window\.|^var /.test(text)) {
+        continue;
+      }
+      if (notAnAnswer(text)) {
+        continue;
+      }
+      blocks.push(el);
+    }
+    // A heading alone (a name and what it is: "Marie Curie Polish-French physicist and chemist") isn't an answer; a
+    // clock ("10:19 PM Wednesday, 9 December 2026 (GMT+9) Tokyo, Japan") or a short sum with a number is.
+    const words = blocks.map(visibleText).join(" ").split(" ").length;
+    return words >= 8 || (words >= 5 && /\d/.test(blocks.map(visibleText).join(" "))) ? blocks : null;
+  }
+
+  /** An element's words as they show: without the text of its style sheets and scripts. */
+  function visibleText(el) {
+    const parts = [];
+    const walker = (el.ownerDocument || document).createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => (node.parentElement?.closest("style, script, noscript") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      parts.push(node.data);
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /** Whether Google's "All" results open with an answer of their own, and its first words. */
+  function answerArea(doc) {
+    const blocks = answerBlocks(doc);
+    if (!blocks) {
+      return null;
+    }
+    const text = blocks.map(visibleText).join(" ");
+    return { title: text.slice(0, 80), words: text.split(" ").length };
+  }
+
+  /**
+   * U1 when Google has an answer of its own: its "All" page with everything hidden but that answer (a clock, a
+   * converter, a knowledge panel), which stays Google's live element, so widgets keep working.
+   */
+  function isolatePanel() {
+    // Everything that isn't the answer, or on the way down to it, is hidden by one rule, so parts Google adds later
+    // (more results as you scroll) stay hidden too.
+    const style = document.createElement("style");
+    style.textContent = `
+      html[data-foundry-panel] body *:not([data-foundry-path], [data-foundry-answer], [data-foundry-answer] *) {
+        display: none !important;
+      }
+      html[data-foundry-panel] body { padding: 8px 0 24px !important; }
+    `;
+    const mark = () => {
+      const blocks = answerBlocks(document);
+      if (!blocks) {
+        return;
+      }
+      for (const block of blocks) {
+        block.setAttribute("data-foundry-answer", "");
+        for (let el = block.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+          el.setAttribute("data-foundry-path", "");
+        }
+      }
+      if (!style.isConnected) {
+        (document.head || document.documentElement).append(style);
+      }
+      document.documentElement.setAttribute("data-foundry-panel", "");
+    };
+    // The page fills in as it loads, and Google may redraw parts of it: mark again for a while.
+    const timer = setInterval(mark, 600);
+    setTimeout(() => clearInterval(timer), 30000);
+  }
+
+  /** Throws, and stops this page's further fetches from Google, if [response] is Google's "unusual traffic" check. */
+  function checkNotBlocked(response) {
+    if (response.status === 429 || response.url.includes("/sorry/")) {
+      googleSaysWait = true;
+      throw new Error(`Google asks to check for unusual traffic (${response.status})`);
+    }
   }
 
   /** What a fetched results page holds, for the log when nothing was found in it. */
@@ -402,7 +635,8 @@
     const delays = [1500, 4000, 8000, 15000, 25000, 40000, 60000];
     for (const delay of delays) {
       setTimeout(async () => {
-        if (sent && delay > 15000) {
+        // The app keeps the first report of each kind.
+        if (sent || googleSaysWait) {
           return;
         }
         let sources = [];
@@ -457,6 +691,9 @@
    */
   function followGoto(href) {
     const cache = (followGoto.cache = followGoto.cache || new Map());
+    if (googleSaysWait) {
+      return Promise.resolve(null);
+    }
     if (!cache.has(href)) {
       const attempt = (async () => {
         let found = null;
@@ -465,6 +702,7 @@
         const timer = setTimeout(() => controller.abort(), 15000);
         try {
           const response = await fetch(href, { credentials: "include", signal: controller.signal });
+          checkNotBlocked(response);
           const landed = new URL(response.url);
           followGoto.last = response.status + " " + landed.href.slice(0, 160);
           if (!isGoogleHost(landed.hostname)) {
@@ -473,7 +711,16 @@
           } else {
             // A small page that jumps on by script: the first address in it that isn't Google's own.
             const body = await response.text();
-            followGoto.last += " | " + body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200);
+            followGoto.last +=
+              " | " +
+              body
+                .slice(0, 50000)
+                .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+                .replace(/<[^>]+>/g, " ")
+                .replace(/\s+/g, " ")
+                .slice(0, 300) +
+              " | links: " +
+              [...body.matchAll(/href="([^"]{0,120})"/g)].slice(0, 6).map(m => m[1]).join(" ");
             const clean = body
               .slice(0, 200000)
               .replace(/\\x3d/gi, "=")
@@ -524,8 +771,9 @@
   }
 
   /**
-   * Google's top results that [accept] takes, first three, in Google's order. Their redirects are followed all at
-   * once.
+   * Google's top result that [accept] takes, in Google's order: only one, as only the first is used (owner,
+   * 2026-12-09: one instance before the AI's sources). Google's redirects are followed one at a time, stopping at the
+   * first result that fits: many at once, for every search, is what sets off Google's "unusual traffic" check.
    */
   async function topLinks(accept, doc = document) {
     const candidates = [];
@@ -550,12 +798,18 @@
         }
       }
     }
-    const resolved = await Promise.all(candidates.map(async ([href, title]) => [await realAddress(href), title]));
-    const out = [];
-    for (const [href, title] of resolved) {
+    let followed = 0;
+    for (const [href, title] of candidates) {
+      if (googleSaysWait) {
+        break;
+      }
+      // Only Google's redirects cost a request; at most three per page.
+      if (/^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href) && ++followed > 3) {
+        break;
+      }
       let url;
       try {
-        url = new URL(href);
+        url = new URL(await realAddress(href));
       } catch (e) {
         continue;
       }
@@ -563,15 +817,9 @@
         continue;
       }
       mobileYouTube(url);
-      if (out.some(o => o.url === url.href)) {
-        continue;
-      }
-      out.push({ url: url.href, title: title.replace(/\s+/g, " ").trim().slice(0, 140) });
-      if (out.length >= 3) {
-        break;
-      }
+      return [{ url: url.href, title: title.replace(/\s+/g, " ").trim().slice(0, 140) }];
     }
-    return out;
+    return [];
   }
 
   /**

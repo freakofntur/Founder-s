@@ -65,6 +65,8 @@ data class FoundryWindow(
     val topRank: Int = -1,
     /** The sentence the answer cites from this source, or "" (see [FoundrySource.passage]). */
     val passage: String = "",
+    /** Google's own answer (a quick answer box, a knowledge panel) isolated from its "All" page: always U1. */
+    val panel: Boolean = false,
 ) {
     /**
      * What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group.
@@ -74,7 +76,7 @@ data class FoundryWindow(
 
     /** Whether this window shows its page as a reading view: a plain web page, not an AI, Google or a video. */
     val wantsReader: Boolean
-        get() = (role == Role.SOURCE || role == Role.TAB) && kind == FoundrySource.Kind.PAGE
+        get() = (role == Role.SOURCE || role == Role.TAB) && kind == FoundrySource.Kind.PAGE && !panel
 
     /** Whether this is an AI that is only asked when the user says so. */
     val isAskWindow: Boolean
@@ -176,9 +178,11 @@ data class FoundrySearchGroup(
 
         // Pages that read in the window come before videos, social posts and threads, which have no reading view
         // (owner, 2026-12-09: every swipe to get past one counts).
+        // Google's own answer, when it has one, comes first of all (owner, 2026-12-09).
         val pages =
-            kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }
-                .inOrder { rest -> rest.sortedBy { !it.readsInWindow } }
+            kept.filter { it.panel } +
+                kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE && !it.panel }
+                    .inOrder { rest -> rest.sortedBy { !it.readsInWindow } }
         // U1 is always the search's images and videos, as one window that opens into their own view (owner,
         // 2026-12-06): as single windows in the lower row they looked good but didn't help. When the answer cites
         // none, Google's own Images and Videos results stand in (see [mediaRows]).
@@ -265,7 +269,8 @@ data class FoundrySearchGroup(
 
     /** Whether the answer was read and cited nothing, so the view should open on Google's own windows instead. */
     val hasNoSources: Boolean
-        get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn && !it.filler }
+        get() = sourcesRead &&
+            windows.none { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn && !it.filler && !it.panel }
 }
 
 /**
@@ -443,16 +448,12 @@ object FoundrySearchGroups {
 
         val engine = app.components.core.engine
         FoundryAiMode.withExtension(engine) {
+            // Only the AI answer loads at once. U1's fallback is fetched ahead by the answer's page (aimode.js), so
+            // U-1, Google's results, waits until it is swiped to: U1 loads before U-1 (owner, 2026-12-09).
             val tabId = openTab(app, id, group.windows.first())
-            // U-1, Google's results, is off screen but read from the start: its top page is U1's fallback.
-            val googleTab = openTab(app, id, group.windows.first { it.role == FoundryWindow.Role.GOOGLE })
             scope.launch {
                 val session = awaitSession(app, tabId) ?: return@launch
                 watchAnswer(app, id, session)
-            }
-            scope.launch {
-                val session = awaitSession(app, googleTab) ?: return@launch
-                watchTop(app, id, session)
             }
         }
         reading.value += id
@@ -469,7 +470,13 @@ object FoundrySearchGroups {
     @MainThread
     fun watchAnswer(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
-        FoundryAiMode.watch(app.components.core.engine, session, onTop = { kind, sources -> takeTop(app, groupId, kind, sources) }) { sources, done ->
+        FoundryAiMode.watch(
+            app.components.core.engine,
+            session,
+            onTop = { kind, sources -> takeTop(app, groupId, kind, sources) },
+            onPanel = { url, title -> addPanel(app, groupId, url, title) },
+            onTopMissing = { openGoogleBehind(app, groupId) },
+        ) { sources, done ->
             addSources(app, groupId, sources)
             if (done) stopReading(groupId)
         }
@@ -483,6 +490,31 @@ object FoundrySearchGroups {
     fun watchTop(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
         FoundryAiMode.watchTop(app.components.core.engine, session) { kind, sources -> takeTop(app, groupId, kind, sources) }
+    }
+
+    /**
+     * U1's fallback couldn't be fetched ahead: U-1, Google's results, loads in the background after all, so its page
+     * can report its first result (it is otherwise only loaded when swiped to).
+     */
+    @MainThread
+    private fun openGoogleBehind(context: Context, groupId: String) {
+        val google = load(context)[groupId]?.windows?.firstOrNull { it.role == FoundryWindow.Role.GOOGLE } ?: return
+        if (google.tabId != null) return
+        val tabId = openTab(context, groupId, google)
+        scope.launch {
+            val session = awaitSession(context, tabId) ?: return@launch
+            watchTop(context, groupId, session)
+        }
+    }
+
+    /** Google's own answer for the search, isolated from its "All" page ([url]), as U1; once per search. */
+    @MainThread
+    private fun addPanel(context: Context, groupId: String, url: String, title: String) {
+        update(context, groupId) { group ->
+            if (group.windows.any { it.panel }) return@update group
+            val panel = FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true)
+            group.copy(windows = group.windows + panel, sourcesRead = true)
+        }
     }
 
     /** The first of the search's own results for [kind], wherever it was read first; the first report is kept. */
@@ -878,6 +910,7 @@ object FoundrySearchGroups {
                                     .put("filler", w.filler)
                                     .put("topRank", w.topRank)
                                     .put("passage", w.passage)
+                                    .put("panel", w.panel)
                             },
                         ),
                     )
@@ -908,6 +941,7 @@ object FoundrySearchGroups {
                             filler = w.optBoolean("filler"),
                             topRank = w.optInt("topRank", -1),
                             passage = w.optString("passage"),
+                            panel = w.optBoolean("panel"),
                         )
                     },
             )

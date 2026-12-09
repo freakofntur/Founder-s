@@ -147,6 +147,8 @@ object FoundryAiMode {
         engine: Engine,
         session: EngineSession,
         onTop: ((FoundrySource.Kind, List<FoundrySource>) -> Unit)? = null,
+        onPanel: ((url: String, title: String) -> Unit)? = null,
+        onTopMissing: ((FoundrySource.Kind) -> Unit)? = null,
         onSources: (List<FoundrySource>, done: Boolean) -> Unit,
     ) {
         // One listener per page: the search start and the L0 window both ask, and two listeners made every message
@@ -163,9 +165,23 @@ object FoundryAiMode {
                             Log.i(LOG_TAG, "AI Mode reader found nothing yet: ${json.optJSONObject("info")}")
                             return null
                         }
+                        // Google's own answer box or knowledge panel for the search (see aimode.js answerArea).
+                        if (json.optString("type") == "panel") {
+                            val url = json.optString("url").takeIf { it.startsWith("https://www.google.") }
+                            Log.i(LOG_TAG, "Google answers itself (${json.optInt("words")} words): ${json.optString("title")}")
+                            if (url != null) main.post { onPanel?.invoke(url, json.optString("title")) }
+                            return null
+                        }
                         // The search's own first results, fetched ahead by the answer's page (see aimode.js).
                         if (json.optString("type") == "top-results") {
-                            parseTop(json)?.let { (kind, sources) -> main.post { onTop?.invoke(kind, sources) } }
+                            val top = parseTop(json)
+                            if (top != null) {
+                                main.post { onTop?.invoke(top.first, top.second) }
+                            } else if (json.optString("debug").startsWith("fetched ahead")) {
+                                // Fetching ahead found nothing (Google's redirects can stall): the stand-in window tries.
+                                val kind = if (json.optString("kind") == "page") FoundrySource.Kind.PAGE else null
+                                kind?.let { main.post { onTopMissing?.invoke(it) } }
+                            }
                             return null
                         }
                         if (!progress.getOrPut(session) { Progress() }.takes(json)) return null
