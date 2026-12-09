@@ -509,6 +509,7 @@ class FoundryGroupViewFragment : DialogFragment() {
         liveViews.forEach { (view, id) -> pageBitmap(view)?.let { saveThumbnail(requireContext(), id, it) } }
         liveViews.keys.toList().forEach { it.release() }
         liveViews.clear()
+        FoundrySearchGroups.goLive(requireContext(), groupId, tabId)
         requireComponents.useCases.tabsUseCases.selectTab(tabId)
         // The selection watcher misses it when this tab was already the selected one.
         FoundryReader.show(tabId, false)

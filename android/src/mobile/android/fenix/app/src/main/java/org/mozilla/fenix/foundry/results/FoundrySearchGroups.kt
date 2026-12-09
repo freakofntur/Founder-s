@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.StrictMode
+import android.util.Base64
 import androidx.annotation.MainThread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -363,6 +364,12 @@ object FoundrySearchGroups {
      */
     private val tops = HashMap<String, MutableMap<FoundrySource.Kind, FoundrySource>>()
 
+    /**
+     * Each search's still copy of Google's own answer (aimode.js answerSnapshot), until U1's tab is made from it. Not
+     * saved: after a restart the tab already holds it, or U1 loads the live page.
+     */
+    private val answerCopies = HashMap<String, String>()
+
     /** How long a search shows that it is still reading Google's answer, at most (sources can come later still). */
     private const val STOP_READING_MS = 200_000L
 
@@ -474,7 +481,7 @@ object FoundrySearchGroups {
             app.components.core.engine,
             session,
             onTop = { kind, sources -> takeTop(app, groupId, kind, sources) },
-            onPanel = { url, title -> addPanel(app, groupId, url, title) },
+            onPanel = { url, title, copy -> addPanel(app, groupId, url, title, copy) },
             onTopMissing = { openGoogleBehind(app, groupId) },
         ) { sources, done ->
             addSources(app, groupId, sources)
@@ -509,13 +516,30 @@ object FoundrySearchGroups {
 
     /** Google's own answer for the search, isolated from its "All" page ([url]), as U1; once per search. */
     @MainThread
-    private fun addPanel(context: Context, groupId: String, url: String, title: String) {
+    private fun addPanel(context: Context, groupId: String, url: String, title: String, copy: String) {
+        if (copy.isNotBlank()) answerCopies[groupId] = copy
         update(context, groupId) { group ->
             if (group.windows.any { it.panel }) return@update group
             val panel = FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true)
             group.copy(windows = group.windows + panel, sourcesRead = true)
         }
     }
+
+    /**
+     * Before U1 opens as a Page: if its tab still shows the copy of Google's own answer, the live page takes its place
+     * (its widgets work there; a tap in the Group view never reaches the page), replacing the copy in the tab's history.
+     */
+    @MainThread
+    fun goLive(context: Context, groupId: String, tabId: String) {
+        val window = load(context)[groupId]?.windows?.firstOrNull { it.panel && it.tabId == tabId } ?: return
+        val store = context.components.core.store
+        if (store.state.findTab(tabId)?.content?.url?.startsWith(COPY_ADDRESS) != true) return
+        store.dispatch(EngineAction.LoadUrlAction(tabId, window.url, LIVE_LOAD_FLAGS))
+    }
+
+    /** [html] as a page address of its own (base64: the page's "#"s would otherwise end it). */
+    private fun pageAddress(html: String): String =
+        COPY_ADDRESS + Base64.encodeToString(html.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
 
     /** The first of the search's own results for [kind], wherever it was read first; the first report is kept. */
     @MainThread
@@ -688,12 +712,15 @@ object FoundrySearchGroups {
 
     private fun openTab(context: Context, groupId: String, window: FoundryWindow): String {
         val components = context.components
+        // U1's copy of Google's own answer shows at once, without asking Google for the page again; the live page
+        // loads when the window is opened ([goLive]).
+        val copy = if (window.panel) answerCopies.remove(groupId) else null
         val tabId =
             components.useCases.tabsUseCases.addTab(
-                url = window.url,
+                url = copy?.let(::pageAddress) ?: window.url,
                 selectTab = false,
                 startLoading = true,
-                flags = CARD_LOAD_FLAGS,
+                flags = if (copy != null) COPY_LOAD_FLAGS else CARD_LOAD_FLAGS,
                 title = window.title,
             )
         val group = update(context, groupId) { g ->
@@ -966,3 +993,20 @@ object FoundrySearchGroups {
  */
 internal val CARD_LOAD_FLAGS: EngineSession.LoadUrlFlags =
     EngineSession.LoadUrlFlags.select(EngineSession.LoadUrlFlags.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE)
+
+/** How U1's copy of Google's own answer loads: as a window's page, and as a page address of its own (data:). */
+private val COPY_LOAD_FLAGS: EngineSession.LoadUrlFlags =
+    EngineSession.LoadUrlFlags.select(
+        EngineSession.LoadUrlFlags.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE,
+        EngineSession.LoadUrlFlags.LOAD_FLAGS_FORCE_ALLOW_DATA_URI,
+    )
+
+/** How the live page replaces that copy: in its place in the tab's history, so Back doesn't return to the copy. */
+private val LIVE_LOAD_FLAGS: EngineSession.LoadUrlFlags =
+    EngineSession.LoadUrlFlags.select(
+        EngineSession.LoadUrlFlags.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE,
+        EngineSession.LoadUrlFlags.LOAD_FLAGS_REPLACE_HISTORY,
+    )
+
+/** The start of the copy's address. */
+private const val COPY_ADDRESS = "data:text/html;charset=utf-8;base64,"

@@ -83,6 +83,9 @@
       (host === "youtube.com" && (path === "/watch" || path.startsWith("/shorts/"))) ||
       host === "youtu.be" ||
       host === "vimeo.com" ||
+      // A video site of its own (2026-12-09: "albert einstein" put a Dailymotion video in U1 as a page).
+      (host === "dailymotion.com" && path.startsWith("/video/")) ||
+      host === "dai.ly" ||
       (host === "tiktok.com" && path.includes("/video/")) ||
       // Instagram reels are clips; a post is a picture (U0u) unless its card says ", video" (owner, 2026-12-06).
       (host === "instagram.com" && /^\/(reels?|tv)\//.test(path)) ||
@@ -412,6 +415,7 @@
             url: "https://www.google.com/search?foundry=panel&q=" + encodeURIComponent(q),
             title: area.title,
             words: area.words,
+            snapshot: answerSnapshot(doc),
           });
         }
       }
@@ -594,6 +598,155 @@
       parts.push(node.data);
     }
     return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * A still copy of Google's own answer, made from the "All" page as fetched: a page of its own with the answer's
+   * blocks and the elements around them, Google's style sheets and none of its scripts, so it looks as on Google's
+   * page. U1 shows it the moment the answer is found, instead of a blank window while Google's page loads (owner,
+   * 2026-12-09: minimise the wait between the search and the knowledge); the live page loads when U1 is opened (a tap
+   * in the Group view opens, it never reaches the page). "" if it can't be made.
+   */
+  function answerSnapshot(doc) {
+    try {
+      const copy = doc.cloneNode(true);
+      // What a page shows only without scripts: read with scripts off, its "hide everything" style sheet
+      // (table,div,span,p{display:none}) counts too, and blanked the copy (2026-12-09).
+      for (const el of copy.querySelectorAll("noscript")) {
+        el.remove();
+      }
+      const blocks = answerBlocks(copy);
+      if (!blocks || !copy.head || !copy.body) {
+        return "";
+      }
+      // Google's style sheets sit all over its page, often beside other parts (2026-12-09: a dictionary entry lost its
+      // look): keep every one, in page order, in the head.
+      for (const sheet of [...copy.body.querySelectorAll("style")]) {
+        if (!blocks.some(block => block.contains(sheet))) {
+          copy.head.append(sheet);
+        }
+      }
+      const path = new Set();
+      for (const block of blocks) {
+        for (let el = block.parentElement; el; el = el.parentElement) {
+          path.add(el);
+        }
+      }
+      // Keep the answer's blocks whole and the elements on the way down to them.
+      const prune = el => {
+        for (const child of [...el.children]) {
+          if (blocks.includes(child)) {
+            continue;
+          }
+          if (path.has(child)) {
+            prune(child);
+          } else {
+            child.remove();
+          }
+        }
+      };
+      prune(copy.body);
+      // Pictures Google fills in by script (a 1-pixel stand-in until then, 2026-12-09: Marie Curie's photo was a
+      // blank box): the pictures the page's scripts hold for them, where the copy was made late enough to have them.
+      const pictures = new Map();
+      for (const script of doc.querySelectorAll("script")) {
+        const text = script.textContent;
+        for (const match of text.matchAll(/var s='(data:image\/[^']+)';var ii=\[([^\]]*)\]/g)) {
+          const src = match[1].replace(/\\x3d/g, "=").replace(/\\\//g, "/");
+          for (const id of match[2].matchAll(/'([^']+)'/g)) {
+            pictures.set(id[1], src);
+          }
+        }
+        for (const match of text.matchAll(/google\.(?:ldi|pim)\s*=\s*(\{[^}]*\})/g)) {
+          try {
+            for (const [id, src] of Object.entries(JSON.parse(match[1].replace(/\\x3d/g, "=").replace(/\\x26/g, "&")))) {
+              if (typeof src === "string" && !pictures.has(id)) {
+                pictures.set(id, src);
+              }
+            }
+          } catch (e) {}
+        }
+      }
+      for (const img of copy.querySelectorAll("img[id]")) {
+        if (pictures.has(img.id)) {
+          img.setAttribute("src", pictures.get(img.id));
+        }
+      }
+      for (const el of copy.querySelectorAll('script, iframe, link:not([rel~="stylesheet"])')) {
+        el.remove();
+      }
+      // Only the style rules the copy uses: Google's page carries about 230 KB of them, and the copy becomes the
+      // window tab's address, which the browser saves with its tabs.
+      for (const sheet of copy.querySelectorAll("style")) {
+        sheet.textContent = usedRules(sheet.textContent, copy);
+      }
+      // Pictures Google fills in by script: the address it gave, if any.
+      for (const img of copy.querySelectorAll("img[data-src]:not([src])")) {
+        img.setAttribute("src", img.getAttribute("data-src"));
+      }
+      const charset = copy.createElement("meta");
+      charset.setAttribute("charset", "utf-8");
+      const base = copy.createElement("base");
+      base.setAttribute("href", "https://www.google.com/");
+      const style = copy.createElement("style");
+      style.textContent = "body { padding: 8px 0 24px !important; }";
+      copy.head.prepend(charset, base);
+      copy.head.append(style);
+      return "<!DOCTYPE html>" + copy.documentElement.outerHTML;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  /**
+   * The rules of style sheet [css] that style something in [doc]: each rule's selectors are asked of [doc] (without
+   * states like ":hover", which a still page can't be in); rules inside @media and @supports likewise, other at-rules
+   * (fonts, animations) kept whole. A selector [doc] can't read is kept.
+   */
+  function usedRules(css, doc) {
+    let out = "";
+    let at = 0;
+    while (at < css.length) {
+      const open = css.indexOf("{", at);
+      if (open < 0) {
+        break;
+      }
+      let depth = 1;
+      let end = open + 1;
+      for (; end < css.length && depth; end++) {
+        if (css[end] === "{") {
+          depth++;
+        } else if (css[end] === "}") {
+          depth--;
+        }
+      }
+      const head = css.slice(at, open).trim();
+      const body = css.slice(open + 1, end - 1);
+      if (/^@(media|supports)\b/i.test(head)) {
+        const inner = usedRules(body, doc);
+        if (inner) {
+          out += head + "{" + inner + "}";
+        }
+      } else if (head.startsWith("@") || stylesSomething(head, doc)) {
+        out += head + "{" + body + "}";
+      }
+      at = end;
+    }
+    return out;
+  }
+
+  function stylesSomething(selectors, doc) {
+    for (const selector of selectors.split(",")) {
+      const plain = selector.replace(/::?[\w-]+(\([^)]*\))?/g, "").trim() || "*";
+      try {
+        if (doc.querySelector(plain)) {
+          return true;
+        }
+      } catch (e) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Whether Google's "All" results open with an answer of their own, and its first words. */
@@ -923,7 +1076,14 @@
         }
         const height = Number(match[2]);
         const width = Number(match[3]);
-        if (isGoogleHost(url.hostname) || height < 200 || width < 200 || out.some(o => o.url === url.href)) {
+        // Not a Flickr member's profile picture (2026-12-09: a stranger's face for "100 eur to inr").
+        if (
+          isGoogleHost(url.hostname) ||
+          height < 200 ||
+          width < 200 ||
+          url.pathname.includes("/buddyicons/") ||
+          out.some(o => o.url === url.href)
+        ) {
           continue;
         }
         out.push({ url: url.href, title: "" });

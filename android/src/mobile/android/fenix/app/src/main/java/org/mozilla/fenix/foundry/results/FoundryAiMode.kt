@@ -38,7 +38,7 @@ data class FoundrySource(
     enum class Kind { PAGE, VIDEO, IMAGE }
 
     companion object {
-        private val VIDEO_HOSTS = setOf("youtube.com", "youtu.be", "vimeo.com")
+        private val VIDEO_HOSTS = setOf("youtube.com", "youtu.be", "vimeo.com", "dai.ly")
         private val IMAGE_FILE = Regex("""\.(jpe?g|png|webp|gif|avif)$""", RegexOption.IGNORE_CASE)
 
         /** The same rule as `aimode.js`'s `kindOf`, for tabs that were not read from an AI answer. */
@@ -49,6 +49,7 @@ data class FoundrySource(
             return when {
                 host == "youtube.com" && (path == "/watch" || path.startsWith("/shorts/")) -> Kind.VIDEO
                 host in VIDEO_HOSTS && host != "youtube.com" -> Kind.VIDEO
+                host == "dailymotion.com" && path.startsWith("/video/") -> Kind.VIDEO
                 host == "tiktok.com" && path.contains("/video/") -> Kind.VIDEO
                 host == "instagram.com" && path.startsWith("/reel") -> Kind.VIDEO
                 IMAGE_FILE.containsMatchIn(path) -> Kind.IMAGE
@@ -70,6 +71,12 @@ object FoundryAiMode {
     /** The "application" name the content script sends to; it must match `aimode.js`. */
     private const val APP_NAME = "foundry"
     private const val LOG_TAG = "FoundryAiMode"
+
+    /**
+     * The longest copy of Google's own answer shown as a page of its own (characters). It becomes the window tab's
+     * address, which the browser keeps with its tabs; a longer one waits for the live page instead.
+     */
+    private const val MAX_COPY_LENGTH = 1_000_000
 
     private val main = Handler(Looper.getMainLooper())
     private var extension: WebExtension? = null
@@ -147,7 +154,7 @@ object FoundryAiMode {
         engine: Engine,
         session: EngineSession,
         onTop: ((FoundrySource.Kind, List<FoundrySource>) -> Unit)? = null,
-        onPanel: ((url: String, title: String) -> Unit)? = null,
+        onPanel: ((url: String, title: String, copy: String) -> Unit)? = null,
         onTopMissing: ((FoundrySource.Kind) -> Unit)? = null,
         onSources: (List<FoundrySource>, done: Boolean) -> Unit,
     ) {
@@ -168,8 +175,14 @@ object FoundryAiMode {
                         // Google's own answer box or knowledge panel for the search (see aimode.js answerArea).
                         if (json.optString("type") == "panel") {
                             val url = json.optString("url").takeIf { it.startsWith("https://www.google.") }
-                            Log.i(LOG_TAG, "Google answers itself (${json.optInt("words")} words): ${json.optString("title")}")
-                            if (url != null) main.post { onPanel?.invoke(url, json.optString("title")) }
+                            // A still copy of the answer to show at once (aimode.js answerSnapshot); "" if none.
+                            val copy = json.optString("snapshot").takeIf { it.length <= MAX_COPY_LENGTH }.orEmpty()
+                            Log.i(
+                                LOG_TAG,
+                                "Google answers itself (${json.optInt("words")} words, copy ${copy.length / 1024} KB): " +
+                                    json.optString("title"),
+                            )
+                            if (url != null) main.post { onPanel?.invoke(url, json.optString("title"), copy) }
                             return null
                         }
                         // The search's own first results, fetched ahead by the answer's page (see aimode.js).

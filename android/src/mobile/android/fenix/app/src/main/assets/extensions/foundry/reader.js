@@ -18,7 +18,7 @@
   // and question bubble (owner, 2026-12-05). Other AI answers, search results and video sites stay as they are.
   const params = new URLSearchParams(location.search);
   const AI_MODE = /(^|\.)google\.[a-z.]+$/.test(location.hostname) && params.get("udm") === "50";
-  const SKIP = /(^|\.)(google\.[a-z.]+|claude\.ai|chatgpt\.com|openai\.com|youtube\.com|youtu\.be|vimeo\.com)$/;
+  const SKIP = /(^|\.)(google\.[a-z.]+|claude\.ai|chatgpt\.com|openai\.com|youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly)$/;
   if (!AI_MODE && (SKIP.test(location.hostname) || location.pathname === "/")) {
     return;
   }
