@@ -383,8 +383,11 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   chips are buttons without links; each chip's sources sit as escaped JSON in an HTML comment
   (`<!--TgQPHd|||[[...]]-->`) next to it. The script reads those comments in page order every 2 s and sends the list
   when it has held still for one check (`FoundryAiMode` receives it per session). Plain links are a fallback. Videos
-  are told apart by address (YouTube watch/shorts, youtu.be, Vimeo, TikTok video, Instagram reel), images by file type.
-  Google can change this format at any time: if sources stop appearing, check the comment format first.
+  are told apart by address (YouTube watch/shorts, youtu.be, Vimeo, Dailymotion, TikTok video, Instagram reel), images
+  by file type. Google can change this format at any time: if sources stop appearing, check the comment format first,
+  but first open the AI answer full screen: some answers cite nothing at all (no chips or cards; "how does a heat
+  pump work", 2026-12-09). Such an answer is reported finished once the page's words hold still (`QUIET_TICKS`, about
+  25 s in) instead of at the 3-minute give-up, and the status line says Google's top results stand in.
 - **Tabs:** every window is a real tab in a real Fenix tab group (`tabGroupRepository.createTabGroupWithTabs`), created
   the first time the window is shown (lazy). L0 (AI Mode) always loads, because it is read. Give-up after 45 s with no
   sources: the rows open on U0/L0.
