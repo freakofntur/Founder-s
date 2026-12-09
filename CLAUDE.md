@@ -430,8 +430,11 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   - **U-1** = Google's results (`udm=14`), off screen; it loads only when swiped to, or if U1's fallback couldn't be
     fetched ahead (`FoundrySearchGroups.openGoogleBehind`). L-1 is kept free (owner's plan: a dictionary).
   - **U0** = a frame with two inner rows: U0u0 = Google Images photos for "<q> site:flickr.com" (`udm=2&tbs=itp:photo`),
-    U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) wait
-    12 s from the search's start (`STAND_IN_WAIT_MS`) so U0x1 loads first; swiping to them loads them at once.
+    U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) load
+    only when swiped to (a real swipe: `KeepOpeningUntilMoved`'s moved flag, not just "row on index 0", which was
+    briefly true while a first picture arrived and loaded them early); if the quick read found nothing of their kind
+    they load at once (`standInsNeeded`); if nothing has arrived after 12 s (`STAND_IN_WAIT_MS`) the visible
+    stand-in loads.
   - **U1** = Google's own answer (calculator, converter, weather, clock, dictionary, translation, stock, flights,
     places, a person's facts) when its "All" page has one before the first web result (`aimode.js answerBlocks`,
     `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads). U1's tab first shows a still copy
