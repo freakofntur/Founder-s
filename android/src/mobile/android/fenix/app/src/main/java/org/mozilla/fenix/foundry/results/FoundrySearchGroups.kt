@@ -559,10 +559,11 @@ object FoundrySearchGroups {
      * (2026-12-09: each video window loaded YouTube's whole page, several MB, to show a still picture over it). Other
      * video sites (Facebook, Instagram, TikTok, Vimeo) give no picture without their page, which plays the video in
      * the window, muted but downloading (2026-12-10: a Facebook video in U0l1, "Tap to unmute"): a play sign and the
-     * site's name, under the title the Group view writes over video windows. Null for windows that aren't videos.
+     * site's name, under the title the Group view writes over video windows. Null for other windows, and for U0l0
+     * (Google's video results stand in: a video window too, 2026-12-10, it showed "google.com" with a play sign).
      */
     private fun videoPicture(window: FoundryWindow): String? {
-        if (window.kind != FoundrySource.Kind.VIDEO) return null
+        if (window.kind != FoundrySource.Kind.VIDEO || window.isStandIn) return null
         val uri = Uri.parse(window.url)
         val host = uri.host.orEmpty().removePrefix("www.").removePrefix("m.")
         val path = uri.path.orEmpty()
@@ -582,6 +583,8 @@ object FoundrySearchGroups {
             when {
                 youtube != null -> "https://i.ytimg.com/vi/$youtube/hqdefault.jpg"
                 dailymotion != null -> "https://www.dailymotion.com/thumbnail/video/$dailymotion"
+                // Only the video sites named here: any other address loads as it is.
+                host !in VIDEO_SITES -> return null
                 else -> null
             }
         val style =
@@ -592,7 +595,7 @@ object FoundrySearchGroups {
                 "body{height:66%;display:flex;align-items:center;justify-content:center;color:#ddd;" +
                     "font:600 18px sans-serif;text-align:center}b{display:block;font-size:44px;line-height:1.2}"
             }
-        val sign = if (picture == null) "<div><b>&#9654;</b>${escape(VIDEO_SITES[host] ?: host)}</div>" else ""
+        val sign = if (picture == null) "<div><b>&#9654;</b>${escape(VIDEO_SITES.getValue(host))}</div>" else ""
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escape(window.title)}</title>" +
             "<style>html,body{margin:0;height:100%;background:#000}$style</style></head><body>$sign</body></html>"
