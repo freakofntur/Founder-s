@@ -451,14 +451,25 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     (`FoundrySearchGroups.videoPicture`, a `data:` address like U1's copy); YouTube's page (several MB) loads only
     when the window is opened (`goLive`).
   - **U1** = Google's own answer (calculator, converter, weather, clock, dictionary, translation, stock, flights,
-    places, a person's facts) when its "All" page has one before the first web result (`aimode.js answerBlocks`,
-    `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads). U1's tab first shows a still copy
+    places, a person's facts, a club's matches) when its "All" page has one before the first web result
+    (`aimode.js answerBlocks`: every block before it at each level of the results list, since a sports card can sit in
+    the same block as the first result; `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads,
+    also behind a "Live · Updated" badge). Checked 2026-12-10: unit converter, translation, share price, places
+    ("pizza near me": the narrow window cuts place names to 2–3 letters), football fixtures. U1's tab first shows a still copy
     of the answer made from the quick read (`answerSnapshot`: answer blocks + path, used CSS rules only, no scripts,
     `<noscript>` dropped first; loaded as a `data:` address, so Google isn't asked twice): drawn ~1.5 s after the
     answer is found. A tap in the Group view only opens a window, so the live page (`?foundry=panel`, everything but
     the answer hidden by `isolatePanel`, widgets working) loads on Open (`FoundrySearchGroups.goLive`, replacing the
-    copy in history). No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
+    copy in history). A card Google fills in by script ("This is taking longer than usual") gets no copy: U1 loads the
+    live page. No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
     (base64); render them on the Mac with `qlmanage -t` (Quick Look) to test without searching Google.
+  - **Testing page reading on the Mac (no Google searches):** with a file `files/foundry-debug-pages` in the app's
+    files (`adb shell run-as org.mozilla.fenix.debug touch files/foundry-debug-pages`, read once per app start), each
+    search saves Google's "All" page as the quick read saw it into `files/foundry-debug/` (`aimode.js savePage`,
+    `FoundryAiMode.debugDir`). `pagetest --pull` copies them to `~/dev-tools/foundry-pages`; `pagetest [--compare]`
+    runs aimode.js's functions on every saved page in WebKit (`~/dev-tools/bin/domrun`, a Swift tool) and prints U1's
+    answer, `--compare` also with the committed script. The app's log line "Top page results … | top: …" outlines what
+    sat above the first result (+ answer, - strip, ^ outside the results list).
   - **Fillers** (one per kind, before the AI's sources): `prefetchTops` on the AI page (runs at `document_start`) reads
     Google's pages as they download and stops at the first result; Google's `/goto` redirects are followed one at a
     time, stopping at the first that fits. The add-on's background page (`background.js`) makes those requests and
@@ -467,10 +478,14 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     Google's own strips (`inGoogleStrip`: Short videos, Images,
     People also ask…) are skipped. If Google answers a `/goto` with a page of its own ("Verifying your request…",
     seen right after its robot check lifted), that page follows no more links (`followGoto.refused`) and U-1 loads
-    instead. The answer's own sources push fillers along; one equal to the filler goes first.
+    instead. The answer's own sources push fillers along; one equal to the filler goes first. The quick read runs only
+    on the AI page's first load (`firstLoad`: not on a reload, nor when a restart brings the tab back, which is a
+    history load); U-1's and U0x0's own reports likewise.
   - **Google's "unusual traffic" check:** a `/sorry/` page or 429 stops all of that page's fetches
     (`googleSaysWait`). On 2026-12-09 about 25 test searches in a row set it off for the whole home network (the
-    owner's phone too). Test with single searches a minute or more apart; never batch-probe Google.
+    owner's phone too). Test with single searches a minute or more apart; never batch-probe Google. On 2026-12-10,
+    about 12 searches in 35 minutes already got "Verifying your request" answers to `/goto` lookups (twice): keep
+    test searches 5+ minutes apart, and test page reading on saved pages instead (above).
 
 ## Decision log (confirmed by the owner; don't regress)
 

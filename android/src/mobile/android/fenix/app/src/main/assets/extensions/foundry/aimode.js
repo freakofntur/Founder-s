@@ -48,7 +48,9 @@
     return;
   }
   const query = params.get("q") || "";
-  prefetchTops();
+  if (firstLoad()) {
+    prefetchTops();
+  }
   const TICK_MS = 1500;
   const GIVE_UP_MS = 180000;
   /** The answer counts as finished once its list of sources has held still for this many checks. */
@@ -369,6 +371,40 @@
    * background and only read, never shown: Google's results (U1's fallback), Google on youtube.com (U0l1's) and Google
    * Images of flickr.com photos (U0u1's). Their own windows still report too, in case these fail.
    */
+  /**
+   * Whether this page is loading for the first time in its tab: not reloaded, and not brought back with its tab after
+   * a restart (that is a history load). The search's first results are read once (2026-12-10: reopening a group after
+   * a restart reloaded its AI page, and the reload read Google's three result pages again: three more requests to
+   * Google, for results the group already had).
+   */
+  function firstLoad() {
+    try {
+      const entry = performance.getEntriesByType("navigation")[0];
+      if (entry && entry.type) {
+        return entry.type === "navigate";
+      }
+      return performance.navigation.type === 0;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  /**
+   * For testing on the Mac: saves [doc] as read into the app's files (files/foundry-debug/), if the app's files hold
+   * `foundry-debug-pages`; nothing otherwise. The app is asked once per page.
+   */
+  async function savePage(name, doc) {
+    try {
+      if (savePage.wanted === undefined) {
+        savePage.wanted = browser.runtime.sendNativeMessage("foundry", { type: "debug-pages-wanted" });
+      }
+      if ((await savePage.wanted) === true) {
+        const html = "<!DOCTYPE html>" + doc.documentElement.outerHTML;
+        browser.runtime.sendNativeMessage("foundry", { type: "debug-page", name, html });
+      }
+    } catch (e) {}
+  }
+
   function prefetchTops() {
     const q = params.get("q") || "";
     const look = async (address, kind, find) => {
@@ -389,11 +425,13 @@
         query: q,
         sources,
         // Not "fetched ahead" when Google asked to wait: the app then doesn't load the stand-in window instead.
-        debug: sources.length
-          ? "fetched ahead " + failure
-          : googleSaysWait
-            ? "not fetched: Google asks to check for unusual traffic"
-            : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : ""),
+        debug:
+          (sources.length
+            ? "fetched ahead " + failure
+            : googleSaysWait
+              ? "not fetched: Google asks to check for unusual traffic"
+              : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : "")) +
+          (kind === "page" ? topOutline : ""),
       });
     };
     // Once Google won't say where its result links go (followGoto.refused), reading on can't find one: stop, and the
@@ -401,13 +439,14 @@
     const orGiveUp = find => async doc => {
       const found = await find(doc);
       if (!found.length && followGoto.refused) {
-        throw new Error("Google wouldn't say where its results go");
+        throw new Error("Google wouldn't say where its results go (" + (followGoto.last || "") + ")");
       }
       return found;
     };
     // One read of Google's "All" results gives both its own answer, if it has one (an isolated view of it becomes U1,
     // owner 2026-12-09), and its first web result (U1's fallback): one request to Google where it was two.
     let answerLooked = false;
+    let topOutline = "";
     look("https://www.google.com/search?q=" + encodeURIComponent(q), "page", async doc => {
       // The top of the page is complete once its first web result has arrived.
       if (!firstWebResult(doc)) {
@@ -415,6 +454,8 @@
       }
       if (!answerLooked) {
         answerLooked = true;
+        topOutline = outlineTop(doc);
+        savePage(q + " all", doc);
         const area = answerArea(doc);
         if (area) {
           browser.runtime.sendNativeMessage("foundry", {
@@ -558,8 +599,11 @@
    * answer page stops this script before its later constants are set.)
    */
   function notAnAnswer(text) {
+    // A strip can open with a "Live" badge and when it was updated (2026-12-10: "Live Updated 3:35 am What people are
+    // saying…", a sports search).
+    const heading = text.replace(/^(•\s*)?Live\s+(Updated\s+[\d:.]+\s*([ap]\.?m\.?)?\s*)?/i, "");
     return /^(•\s*)?(An AI Overview|AI Overview|AI Mode|Thinking|People also|Things to know|You may also|Related searches|Images|Short videos|Videos|Top stories|News|Discussions|Perspectives|What people are saying|Word Coach|Sponsored|Ads\b|Results in\b)/i.test(
-      text,
+      heading,
     );
   }
 
@@ -574,12 +618,18 @@
     if (!list || !first || !list.contains(first)) {
       return null;
     }
-    let block = first;
-    while (block.parentElement && block.parentElement !== list) {
-      block = block.parentElement;
+    // Everything in the list before the first web result, block by block: the elements before it at each level up to
+    // the list, in page order (2026-12-10: a sports card sat inside the same block of the list as the first result).
+    const before = [];
+    for (let el = first; el && el !== list; el = el.parentElement) {
+      const level = [];
+      for (let prev = el.previousElementSibling; prev; prev = prev.previousElementSibling) {
+        level.unshift(prev);
+      }
+      before.unshift(...level);
     }
     const blocks = [];
-    for (let el = list.firstElementChild; el && el !== block; el = el.nextElementSibling) {
+    for (const el of before) {
       const text = visibleText(el);
       if (text.split(" ").length < 3 || /^\(function\(|^window\.|^var /.test(text)) {
         continue;
@@ -593,6 +643,36 @@
     // clock ("10:19 PM Wednesday, 9 December 2026 (GMT+9) Tokyo, Japan") or a short sum with a number is.
     const words = blocks.map(visibleText).join(" ").split(" ").length;
     return words >= 8 || (words >= 5 && /\d/.test(blocks.map(visibleText).join(" "))) ? blocks : null;
+  }
+
+  /**
+   * For the log: what Google's "All" page has above its first web result, block by block (the elements before it at
+   * each level up, in page order), so a missed answer box can be told from the log, without another search
+   * (2026-12-10: a sports search had none). "+" would count as an answer, "-" is one of Google's strips (notAnAnswer),
+   * "^" sits outside the results list (answerBlocks never looks there).
+   */
+  function outlineTop(doc) {
+    const first = firstWebResult(doc);
+    const list = resultsList(doc);
+    if (!first || !list) {
+      return " | top: no " + (list ? "web result" : "results list");
+    }
+    const lines = [];
+    for (let el = first; el && el !== doc.body; el = el.parentElement) {
+      for (let prev = el.previousElementSibling; prev; prev = prev.previousElementSibling) {
+        if (prev.matches('script, style, noscript, header, nav, footer, form, [role="navigation"], [role="banner"]')) {
+          continue;
+        }
+        const text = visibleText(prev);
+        if (text.split(" ").length < 3 || /^\(function\(|^window\.|^var /.test(text)) {
+          continue;
+        }
+        const where = list.contains(prev) ? "" : "^";
+        const name = prev.tagName.toLowerCase() + (prev.id ? "#" + prev.id : "");
+        lines.unshift(`${where}${notAnAnswer(text) ? "-" : "+"}${name} ${text.slice(0, 60)}`);
+      }
+    }
+    return (" | top: " + (lines.join(" / ") || "nothing") + " | first: " + visibleText(first).slice(0, 60)).slice(0, 1500);
   }
 
   /** An element's words as they show: without the text of its style sheets and scripts. */
@@ -624,6 +704,11 @@
       }
       const blocks = answerBlocks(copy);
       if (!blocks || !copy.head || !copy.body) {
+        return "";
+      }
+      // Parts Google fills in by script after the page loads (2026-12-10: a football club's matches): the copy would
+      // only say so, and the live page shows them.
+      if (blocks.some(block => /This is taking longer than usual/i.test(visibleText(block)))) {
         return "";
       }
       // Google's style sheets sit all over its page, often beside other parts (2026-12-09: a dictionary entry lost its
@@ -824,6 +909,9 @@
    * "give at least U2, U0u1, U0l1 even if we don't get any source").
    */
   function reportTop(kind, find) {
+    if (!firstLoad()) {
+      return;
+    }
     let sent = "";
     // Later looks only matter while nothing was found: Google's redirects can be slow on a busy connection.
     const delays = [1500, 4000, 8000, 15000, 25000, 40000, 60000];

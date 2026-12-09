@@ -4,6 +4,7 @@
 
 package org.mozilla.fenix.foundry.results
 
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import mozilla.components.concept.engine.EngineSession
 import mozilla.components.concept.engine.webextension.MessageHandler
 import mozilla.components.concept.engine.webextension.WebExtension
 import org.json.JSONObject
+import java.io.File
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -79,6 +81,16 @@ object FoundryAiMode {
     private const val MAX_COPY_LENGTH = 1_000_000
 
     private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * For testing Google's pages on the Mac without searching Google again: with a file `foundry-debug-pages` in the
+     * app's files, the AI page saves each Google page it reads ahead into this folder (`files/foundry-debug`, see
+     * aimode.js savePage). Null when off; set once by [checkDebugPages].
+     */
+    @Volatile
+    private var debugDir: File? = null
+    private var debugChecked = false
+
     private var extension: WebExtension? = null
     private var installing = false
     private val waiting = mutableListOf<(WebExtension) -> Unit>()
@@ -168,6 +180,12 @@ object FoundryAiMode {
                 object : MessageHandler {
                     override fun onMessage(message: Any, source: EngineSession?): Any? {
                         val json = message as? JSONObject ?: return null
+                        // For testing on the Mac (see debugDir): whether to save the pages read ahead, and one page.
+                        if (json.optString("type") == "debug-pages-wanted") return debugDir != null
+                        if (json.optString("type") == "debug-page") {
+                            debugDir?.let { savePage(it, json.optString("name"), json.optString("html")) }
+                            return null
+                        }
                         if (json.optString("type") == "aimode-debug") {
                             Log.i(LOG_TAG, "AI Mode reader found nothing yet: ${json.optJSONObject("info")}")
                             return null
@@ -236,6 +254,28 @@ object FoundryAiMode {
                 },
             )
         }
+    }
+
+    /** Turns saving Google's pages on if the app's files hold `foundry-debug-pages` (see [debugDir]). */
+    @MainThread
+    fun checkDebugPages(context: Context) {
+        if (debugChecked) return
+        debugChecked = true
+        val files = context.filesDir
+        Thread {
+            if (File(files, "foundry-debug-pages").exists()) debugDir = File(files, "foundry-debug")
+        }.start()
+    }
+
+    private fun savePage(dir: File, name: String, html: String) {
+        val file = File(dir, name.replace(Regex("[^A-Za-z0-9._-]+"), "_").take(80) + ".html")
+        Thread {
+            runCatching {
+                dir.mkdirs()
+                file.writeText(html)
+                Log.i(LOG_TAG, "Saved ${html.length / 1024} KB as ${file.name}")
+            }
+        }.start()
     }
 
     /** A "top-results" message: its kind and its sources, logged; null if it isn't one or holds none. */

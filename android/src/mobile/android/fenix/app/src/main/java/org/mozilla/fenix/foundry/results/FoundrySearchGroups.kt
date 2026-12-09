@@ -483,6 +483,7 @@ object FoundrySearchGroups {
     @MainThread
     fun watchAnswer(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
+        FoundryAiMode.checkDebugPages(app)
         FoundryAiMode.watch(
             app.components.core.engine,
             session,
