@@ -187,53 +187,6 @@
   // YouTube changes the address without loading a new page.
   window.addEventListener("yt-navigate-finish", videoThumbnail);
 
-  /**
-   * YouTube's video search in a Foundry window (it asks for videos only, sp=EgIQAQ): its top videos go to the app,
-   * which uses them where the AI answer cites no video (owner, 2026-12-09: "give at least U0l1").
-   */
-  function reportTopVideos() {
-    if (
-      !/(^|\.)youtube\.com$/.test(location.hostname) ||
-      location.pathname !== "/results" ||
-      !/[?&]sp=EgIQAQ/.test(location.search)
-    ) {
-      return;
-    }
-    let sent = "";
-    for (const delay of [2000, 5000, 10000, 16000]) {
-      setTimeout(() => {
-        const out = [];
-        for (const link of document.querySelectorAll('a[href*="/watch?v="]')) {
-          if (out.length >= 3) {
-            break;
-          }
-          if (link.closest("[data-foundry-short], ytm-reel-shelf-renderer")) {
-            continue;
-          }
-          const id = /[?&]v=([\w-]{11})/.exec(link.getAttribute("href") || "");
-          const url = id && "https://m.youtube.com/watch?v=" + id[1];
-          if (!url || out.some(o => o.url === url)) {
-            continue;
-          }
-          const item =
-            link.closest("ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-rich-item-renderer") || link;
-          const heading = item.querySelector('h3, .media-item-headline, [role="heading"]');
-          const title = (heading?.textContent || link.getAttribute("aria-label") || link.textContent || "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 140);
-          out.push({ url, title });
-        }
-        const text = JSON.stringify(out);
-        if (out.length && text !== sent) {
-          sent = text;
-          const query = new URLSearchParams(location.search).get("search_query") || "";
-          browser.runtime.sendNativeMessage("foundry", { type: "top-results", kind: "video", query, sources: out });
-        }
-      }, delay);
-    }
-  }
-
   let queued = false;
   const observer = new MutationObserver(() => {
     if (!queued) {
@@ -246,7 +199,6 @@
   });
   tidy();
   videoThumbnail();
-  reportTopVideos();
   document.addEventListener("DOMContentLoaded", tidy);
   document.addEventListener("DOMContentLoaded", videoThumbnail);
   window.addEventListener("load", tidy);

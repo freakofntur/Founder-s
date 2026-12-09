@@ -58,6 +58,11 @@ data class FoundryWindow(
      * because the answer cited nothing of its kind (owner, 2026-12-09). Always placed after the answer's own.
      */
     val filler: Boolean = false,
+    /**
+     * 0 if this window is the one result the search's own windows put first for its kind (the filler, or the answer's
+     * source with the same address), else -1. That one comes first in its row (owner, 2026-12-09).
+     */
+    val topRank: Int = -1,
 ) {
     /**
      * What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group.
@@ -160,10 +165,7 @@ data class FoundrySearchGroup(
                 .shownOnce()
         }
 
-        // The answer's own pages first; a filler (Google's top result) after them.
-        val pages =
-            kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }
-                .sortedBy { it.filler }
+        val pages = kept.filter { it.role == FoundryWindow.Role.SOURCE && it.kind == FoundrySource.Kind.PAGE }.inOrder()
         // U1 is always the search's images and videos, as one window that opens into their own view (owner,
         // 2026-12-06): as single windows in the lower row they looked good but didn't help. When the answer cites
         // none, Google's own Images and Videos results stand in (see [mediaRows]).
@@ -190,16 +192,27 @@ data class FoundrySearchGroup(
             }
         // U1u0 is always Google Images and U1l0 always YouTube's video search; the answer's own images and videos
         // follow, in the answer's order (owner, 2026-12-06).
-        val images =
-            listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }.sortedBy { it.filler }
-        // Videos the answer's labels name come right after U1l0, then the rest (owner, 2026-12-06); fillers last.
-        val allVideos = media.filter { it.kind == FoundrySource.Kind.VIDEO }
+        val images = listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }.inOrder()
+        // Among the answer's other videos, the ones its labels name come first (owner, 2026-12-06).
         val videos =
             listOf(fallback(VIDEOS)) +
-                allVideos.filter { it.labelled && !it.filler } +
-                allVideos.filterNot { it.labelled || it.filler } +
-                allVideos.filter { it.filler }
+                media.filter { it.kind == FoundrySource.Kind.VIDEO }.inOrder { rest ->
+                    rest.filter { it.labelled } + rest.filterNot { it.labelled }
+                }
         return FoundryRows(images, videos)
+    }
+
+    /**
+     * A row's sources in order (owner, 2026-12-09): the answer's source that is also the search's own first result,
+     * then the answer's other sources ([rest] may order them), then the filler.
+     */
+    private fun List<FoundryWindow>.inOrder(
+        rest: (List<FoundryWindow>) -> List<FoundryWindow> = { it },
+    ): List<FoundryWindow> {
+        val cited = filterNot { it.filler }
+        return cited.filter { it.topRank >= 0 }.sortedBy { it.topRank } +
+            rest(cited.filter { it.topRank < 0 }) +
+            filter { it.filler }
     }
 
     /** Google Images or YouTube's video results for this search, as kept once first shown. */
@@ -210,13 +223,14 @@ data class FoundrySearchGroup(
         return FoundryWindow(
             key = key,
             role = FoundryWindow.Role.SOURCE,
-            // Images: Google Images, fitted to the window by our page script (foundry=u1, aimode.js fitResults).
-            // Videos: YouTube's search filtered to videos (sp=EgIQAQ==), on the mobile site (owner, 2026-12-06).
+            // Images: Google Images for photos on flickr.com (tbs=itp:photo), fitted to the window by our page script
+            // (foundry=u1, aimode.js fitResults). Videos: Google's plain results (udm=14) on youtube.com. Their top
+            // results stand in for the answer's (owner, 2026-12-09).
             url =
                 if (images) {
-                    "https://www.google.com/search?udm=2&foundry=u1&q=${Uri.encode(query)}"
+                    "https://www.google.com/search?udm=2&tbs=itp:photo&foundry=u1&q=${Uri.encode("$query site:flickr.com")}"
                 } else {
-                    "https://m.youtube.com/results?search_query=${Uri.encode(query)}&sp=EgIQAQ%3D%3D"
+                    "https://www.google.com/search?udm=14&q=${Uri.encode("$query site:youtube.com")}"
                 },
             title = if (images) "Google Images" else "YouTube",
             kind = if (images) FoundrySource.Kind.IMAGE else FoundrySource.Kind.VIDEO,
@@ -238,6 +252,27 @@ data class FoundrySearchGroup(
     val hasNoSources: Boolean
         get() = sourcesRead && windows.none { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn && !it.filler }
 }
+
+/**
+ * What an address points to, for telling duplicates apart: the same YouTube video, or the same page or picture without
+ * its tracking parameters, counts as one.
+ */
+internal fun sourceIdentity(url: String): String =
+    runCatching {
+        val uri = Uri.parse(url)
+        val host = uri.host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")
+        val video =
+            when (host) {
+                "youtu.be" -> uri.path?.trim('/')
+                "youtube.com" -> uri.getQueryParameter("v") ?: uri.path?.substringAfter("/shorts/", "")?.trim('/')
+                else -> null
+            }
+        if (!video.isNullOrBlank()) return@runCatching "yt:$video"
+        val query =
+            uri.queryParameterNames.filterNot { it.startsWith("utm_") }.sorted()
+                .joinToString("&") { "$it=${uri.getQueryParameter(it)}" }
+        host + uri.path.orEmpty().trimEnd('/') + if (query.isEmpty()) "" else "?$query"
+    }.getOrDefault(url)
 
 /** Key prefix of U1's stand-in windows: Google's own Images and Videos results. */
 private const val FALLBACK = "fallback:"
@@ -295,16 +330,10 @@ object FoundrySearchGroups {
     private const val GIVE_UP_MS = 45_000L
 
     /**
-     * How long a search waits for the AI answer's sources before kinds it has none of get fillers (owner, 2026-12-09:
-     * "give at least U2, U0u1, U0l1 even if we don't get any source"). Sooner if the answer is done.
+     * The one result each search's own windows put first, by kind: Google's (U1), Google Images on flickr.com (U0u0)
+     * and Google on youtube.com (U0l0). The first report is kept: the pages reshuffle as they load. Not saved.
      */
-    private const val FILL_AFTER_MS = 25_000L
-
-    /** The top results of each search's own Google, Google Images and YouTube windows, by kind. Not saved. */
-    private val tops = HashMap<String, MutableMap<FoundrySource.Kind, List<FoundrySource>>>()
-
-    /** Searches whose AI answer is done or has had its time: kinds it cited nothing of may get fillers. Not saved. */
-    private val readyToFill = HashSet<String>()
+    private val tops = HashMap<String, MutableMap<FoundrySource.Kind, FoundrySource>>()
 
     /** How long a search shows that it is still reading Google's answer, at most (sources can come later still). */
     private const val STOP_READING_MS = 200_000L
@@ -372,10 +401,6 @@ object FoundrySearchGroups {
             }
         }
         reading.value += id
-        main.postDelayed({
-            readyToFill += id
-            fill(app, id)
-        }, FILL_AFTER_MS)
         main.postDelayed({ addSources(app, id, emptyList()) }, GIVE_UP_MS)
         main.postDelayed({ stopReading(id) }, STOP_READING_MS)
         return id
@@ -391,11 +416,7 @@ object FoundrySearchGroups {
         val app = context.applicationContext
         FoundryAiMode.watch(app.components.core.engine, session) { sources, done ->
             addSources(app, groupId, sources)
-            if (done) {
-                stopReading(groupId)
-                readyToFill += groupId
-                fill(app, groupId)
-            }
+            if (done) stopReading(groupId)
         }
     }
 
@@ -407,32 +428,51 @@ object FoundrySearchGroups {
     fun watchTop(context: Context, groupId: String, session: EngineSession) {
         val app = context.applicationContext
         FoundryAiMode.watchTop(app.components.core.engine, session) { kind, sources ->
-            tops.getOrPut(groupId) { HashMap() }[kind] = sources
-            fill(app, groupId)
+            val byKind = tops.getOrPut(groupId) { HashMap() }
+            if (kind !in byKind) {
+                byKind[kind] = sources.first()
+                fill(app, groupId)
+            }
         }
     }
 
     /**
-     * Gives each kind the AI answer cited nothing of (a page for U2, a picture for U0u1, a video for U0l1) the top
-     * result of the search's own window for it, once the answer is done or has had [FILL_AFTER_MS] (owner,
-     * 2026-12-09). The answer's own sources still come first if they arrive later.
+     * Gives each row an option straight away, before the AI answer's sources are in (owner, 2026-12-09): the top result
+     * of the search's own window for its kind, as a filler (a page for U2, a picture for U0u1, a video for U0l1). The
+     * answer's sources push fillers along as they arrive; one the search's results also rank goes first
+     * ([FoundryWindow.topRank]).
      */
     @MainThread
     private fun fill(context: Context, groupId: String) {
         val found = tops[groupId] ?: return
         update(context, groupId) { group ->
-            val ready = groupId in readyToFill ||
-                (group.sourcesRead && System.currentTimeMillis() - group.created > FILL_AFTER_MS)
-            if (!ready) return@update group
-            val cited = group.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn }
-            val known = group.windows.mapTo(HashSet()) { it.key }
+            val present =
+                group.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn }
+                    .mapTo(HashSet()) { sourceIdentity(it.url) }
             val added =
-                FoundrySource.Kind.entries.mapNotNull { kind ->
-                    if (cited.any { it.kind == kind }) return@mapNotNull null
-                    val top = found[kind]?.firstOrNull { "src:${it.url}" !in known } ?: return@mapNotNull null
+                found.mapNotNull { (kind, top) ->
+                    // One filler per kind, unless the answer already cites that very result (then it goes first).
+                    if (sourceIdentity(top.url) in present || group.windows.any { it.filler && it.kind == kind }) {
+                        return@mapNotNull null
+                    }
                     FoundryWindow("src:${top.url}", FoundryWindow.Role.SOURCE, top.url, top.title, kind, filler = true)
                 }
-            if (added.isEmpty()) group else group.copy(windows = group.windows + added, sourcesRead = true)
+            val windows = ranked(group.windows + added, found)
+            if (windows == group.windows) group else group.copy(windows = windows, sourcesRead = true)
+        }
+    }
+
+    /** [windows] with [FoundryWindow.topRank] 0 on the one that is its kind's first result in [found], if known. */
+    private fun ranked(
+        windows: List<FoundryWindow>,
+        found: Map<FoundrySource.Kind, FoundrySource>?,
+    ): List<FoundryWindow> {
+        if (found == null) return windows
+        return windows.map { w ->
+            if (w.role != FoundryWindow.Role.SOURCE || w.isStandIn) return@map w
+            val top = found[w.kind]
+            val rank = if (top != null && sourceIdentity(top.url) == sourceIdentity(w.url)) 0 else -1
+            if (rank == w.topRank) w else w.copy(topRank = rank)
         }
     }
 
@@ -598,6 +638,10 @@ object FoundrySearchGroups {
     private fun addSources(context: Context, groupId: String, sources: List<FoundrySource>) {
         update(context, groupId) { group ->
             val known = group.windows.mapTo(HashSet()) { it.key }
+            val identities =
+                group.windows.mapTo(HashSet()) {
+                    if (it.role == FoundryWindow.Role.SOURCE) sourceIdentity(it.url) else it.key
+                }
             val new =
                 sources
                     .map {
@@ -610,8 +654,8 @@ object FoundrySearchGroups {
                             labelled = it.labelled,
                         )
                     }
-                    .filter { it.key !in known }
-                    .distinctBy { it.key }
+                    .filter { it.key !in known && sourceIdentity(it.url) !in identities }
+                    .distinctBy { sourceIdentity(it.url) }
             // Pages and media have separate limits, so a long list of pages (and the pictures Google pairs with them)
             // can't crowd out the videos listed after them (owner, 2026-12-06: a duck video went missing at #18).
             fun room(isPage: Boolean, limit: Int) =
@@ -624,7 +668,10 @@ object FoundrySearchGroups {
             // its title, so it moves up in U1's video row.
             val updated =
                 group.windows.map { w ->
-                    val seen = sources.firstOrNull { "src:${it.url}" == w.key }
+                    // The same source under another address (a filler the answer cites too) is the same window.
+                    val id = if (w.role == FoundryWindow.Role.SOURCE && !w.isStandIn) sourceIdentity(w.url) else null
+                    val seen =
+                        sources.firstOrNull { "src:${it.url}" == w.key || (id != null && sourceIdentity(it.url) == id) }
                     // The latest report names a source best (see aimode.js): take its title and its label.
                     when {
                         seen == null -> w
@@ -639,8 +686,9 @@ object FoundrySearchGroups {
                             )
                     }
                 }
-            if (added.isEmpty() && group.sourcesRead && updated == group.windows) return@update group
-            group.copy(windows = updated + added, sourcesRead = true)
+            val windows = ranked(updated + added, tops[groupId])
+            if (added.isEmpty() && group.sourcesRead && windows == group.windows) return@update group
+            group.copy(windows = windows, sourcesRead = true)
         }
     }
 
@@ -767,6 +815,7 @@ object FoundrySearchGroups {
                                     .put("tabId", w.tabId ?: JSONObject.NULL)
                                     .put("labelled", w.labelled)
                                     .put("filler", w.filler)
+                                    .put("topRank", w.topRank)
                             },
                         ),
                     )
@@ -795,6 +844,7 @@ object FoundrySearchGroups {
                             tabId = if (w.isNull("tabId")) null else w.getString("tabId"),
                             labelled = w.optBoolean("labelled"),
                             filler = w.optBoolean("filler"),
+                            topRank = w.optInt("topRank", -1),
                         )
                     },
             )

@@ -27,8 +27,13 @@
     return;
   }
   if (params.get("udm") === "14") {
-    // U1, Google's plain results: its top pages stand in for U2 when the answer cites none.
-    reportTop("page", topPages);
+    // U1, Google's plain results: its top page stands in for U2. U0l0, the same search on youtube.com: its top
+    // video stands in for U0l1 (owner, 2026-12-09).
+    if (/(^|\s)site:youtube\.com\b/i.test(params.get("q") || "")) {
+      reportTop("video", topVideos);
+    } else {
+      reportTop("page", topPages);
+    }
     return;
   }
   if (params.get("udm") !== "50") {
@@ -328,9 +333,13 @@
    */
   function reportTop(kind, find) {
     let sent = "";
-    const delays = [1500, 4000, 8000, 15000];
+    // Later looks only matter while nothing was found: Google's redirects can be slow on a busy connection.
+    const delays = [1500, 4000, 8000, 15000, 25000, 40000, 60000];
     for (const delay of delays) {
       setTimeout(async () => {
+        if (sent && delay > 15000) {
+          return;
+        }
         let sources = [];
         let failure = "";
         try {
@@ -347,7 +356,11 @@
           const links = document.querySelectorAll("a[href]").length;
           const headings = document.querySelectorAll('h3, [role="heading"]').length;
           const pictures = [...document.images].slice(0, 6).map(i => i.clientWidth + "x" + i.clientHeight).join(" ");
-          const seen = [...document.querySelectorAll('h3, [role="heading"]')]
+          const first = document.querySelector('a[href] h3, a[href] [role="heading"]')?.closest("a");
+          const attributes = first
+            ? [...first.attributes].map(a => a.name + "=" + a.value.slice(0, 50)).join(" ").slice(0, 400)
+            : "-";
+          const seen = "attributes: " + attributes + " | " + [...document.querySelectorAll('h3, [role="heading"]')]
             .slice(0, 6)
             .map(h => h.textContent.trim().slice(0, 24) + " → " + (h.closest("a[href]")?.getAttribute("href") || "-").slice(0, 60))
             .join(" | ");
@@ -355,7 +368,9 @@
             type: "top-results",
             kind,
             sources: [],
-            debug: `none found: ${links} links, ${headings} headings, pictures ${pictures} ${failure} ${seen}`,
+            debug: `none found: ${links} links, ${headings} headings, pictures ${pictures} ${failure} redirect: ${
+              followGoto.last || "-"
+            } | ${seen}`,
           });
         }
       }, delay);
@@ -372,90 +387,120 @@
 
   /**
    * The real page behind one of Google's "/goto" links (its results link through them too); null if it can't be told.
-   * Stops at the page's headers, without downloading the page itself.
+   * Stops at the page's headers, without downloading the page itself. One look per link at a time; a failed one is
+   * tried again on the next look (a slow first try had dropped Google's first result for good).
    */
-  async function followGoto(href) {
+  function followGoto(href) {
     const cache = (followGoto.cache = followGoto.cache || new Map());
-    if (cache.has(href)) {
-      return cache.get(href);
-    }
-    let found = null;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
-    try {
-      const response = await fetch(href, { credentials: "include", signal: controller.signal });
-      const landed = new URL(response.url);
-      if (!isGoogleHost(landed.hostname)) {
-        found = landed.href;
-        controller.abort();
-      } else {
-        // A small page that jumps on by script: the first address in it that isn't Google's own.
-        const clean = (await response.text())
-          .slice(0, 200000)
-          .replace(/\\x3d/gi, "=")
-          .replace(/\\x26/gi, "&")
-          .replace(/\\u003d/gi, "=")
-          .replace(/\\u0026/gi, "&")
-          .replace(/\\\//g, "/")
-          .replace(/&amp;/g, "&");
-        for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
-          try {
-            const url = new URL(match[0]);
-            if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
-              found = url.href;
-              break;
+    if (!cache.has(href)) {
+      const attempt = (async () => {
+        let found = null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+          const response = await fetch(href, { credentials: "include", signal: controller.signal });
+          const landed = new URL(response.url);
+          followGoto.last = response.status + " " + landed.href.slice(0, 70);
+          if (!isGoogleHost(landed.hostname)) {
+            found = landed.href;
+            controller.abort();
+          } else {
+            // A small page that jumps on by script: the first address in it that isn't Google's own.
+            const clean = (await response.text())
+              .slice(0, 200000)
+              .replace(/\\x3d/gi, "=")
+              .replace(/\\x26/gi, "&")
+              .replace(/\\u003d/gi, "=")
+              .replace(/\\u0026/gi, "&")
+              .replace(/\\\//g, "/")
+              .replace(/&amp;/g, "&");
+            for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
+              try {
+                const url = new URL(match[0]);
+                if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
+                  found = url.href;
+                  break;
+                }
+              } catch (e) {}
             }
-          } catch (e) {}
+          }
+        } catch (e) {
+          followGoto.last = "failed: " + e;
         }
-      }
-    } catch (e) {}
-    clearTimeout(timer);
-    cache.set(href, found);
-    return found;
+        clearTimeout(timer);
+        if (!found) {
+          cache.delete(href);
+        }
+        return found;
+      })();
+      cache.set(href, attempt);
+    }
+    return cache.get(href);
   }
 
-  /** Google's top results that are plain pages (not Google's own, not videos or pictures), first three. */
-  async function topPages() {
-    const out = [];
-    const take = async (anchor, title) => {
-      let href = anchor.getAttribute("href") || "";
-      // Google's results link through its own "/goto" redirect: follow it to the real page.
-      href = /^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href)
-        ? await followGoto(new URL(href, location.href).href)
-        : unwrap(href);
-      let url;
-      try {
-        url = new URL(href);
-      } catch (e) {
-        return;
-      }
-      if (!/^https?:$/.test(url.protocol) || isGoogleHost(url.hostname) || kindOf(url) !== "page") {
-        return;
-      }
-      if (/(^|\.)youtube\.com$/.test(url.hostname) || out.some(o => o.url === url.href)) {
-        return;
-      }
-      out.push({ url: url.href, title: title.replace(/\s+/g, " ").trim().slice(0, 140) });
-    };
+  /** A result link's real address: Google's "/goto" redirect followed, its "/url" wrapper taken off. */
+  function realAddress(href) {
+    return /^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href)
+      ? followGoto(new URL(href, location.href).href)
+      : Promise.resolve(unwrap(href));
+  }
+
+  /** Google's top results that are plain pages (not Google's own, not videos or pictures). */
+  function topPages() {
+    return topLinks(url => kindOf(url) === "page" && !/(^|\.)youtube\.com$/.test(url.hostname));
+  }
+
+  /** Google's top results on youtube.com that are videos (not Shorts), on YouTube's mobile site. */
+  function topVideos() {
+    return topLinks(url => kindOf(url) === "video" && !url.pathname.startsWith("/shorts/"));
+  }
+
+  /**
+   * Google's top results that [accept] takes, first three, in Google's order. Their redirects are followed all at
+   * once.
+   */
+  async function topLinks(accept) {
+    const candidates = [];
     // A result is a link with a heading in it.
     for (const anchor of document.querySelectorAll("a[href]")) {
-      if (out.length >= 3) {
+      if (candidates.length >= 8) {
         break;
       }
       const heading = anchor.querySelector('h3, [role="heading"]');
       if (heading && !anchor.closest(notResults())) {
-        await take(anchor, heading.textContent);
+        candidates.push([anchor.getAttribute("href") || "", heading.textContent]);
       }
     }
-    // Some layouts put the heading beside the link: any outside link with some words in the results.
-    if (!out.length) {
+    // Some layouts put the heading beside the link: any outside link with some words.
+    if (!candidates.length) {
       for (const anchor of document.querySelectorAll("a[href]")) {
-        if (out.length >= 3) {
+        if (candidates.length >= 8) {
           break;
         }
         if (!anchor.closest(notResults()) && anchor.textContent.trim().length > 12) {
-          await take(anchor, anchor.textContent);
+          candidates.push([anchor.getAttribute("href") || "", anchor.textContent]);
         }
+      }
+    }
+    const resolved = await Promise.all(candidates.map(async ([href, title]) => [await realAddress(href), title]));
+    const out = [];
+    for (const [href, title] of resolved) {
+      let url;
+      try {
+        url = new URL(href);
+      } catch (e) {
+        continue;
+      }
+      if (!/^https?:$/.test(url.protocol) || isGoogleHost(url.hostname) || !accept(url)) {
+        continue;
+      }
+      mobileYouTube(url);
+      if (out.some(o => o.url === url.href)) {
+        continue;
+      }
+      out.push({ url: url.href, title: title.replace(/\s+/g, " ").trim().slice(0, 140) });
+      if (out.length >= 3) {
+        break;
       }
     }
     return out;
@@ -923,6 +968,21 @@
         .slice(0, 6)
         .map(named),
     };
+    // A longer look at the answer's source data: where its addresses are, and how they are written.
+    const walker = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT);
+    const data = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.data.startsWith("TgQPHd")) {
+        data.push(node.data);
+      }
+    }
+    const all = data.join("\n");
+    info.firstData = (data[0] || "").slice(0, 900);
+    info.listData = (data.find(d => !d.startsWith("TgQPHd|||")) || "").slice(0, 400);
+    info.http = (all.match(/https?:/gi) || []).length;
+    info.escapedHttp = (all.match(/https?(\\u003a|%3A)|\\u002f\\u002f|%2F%2F/gi) || []).length;
+    info.httpAt = [...all.matchAll(/.{0,40}(https?:|https?%3A|https?\\u003a).{0,60}/gi)].slice(0, 3).map(m => m[0]);
+    info.scriptsWithHttp = [...document.scripts].filter(script => /https?:\/\/(?!www\.google|www\.gstatic|ssl\.gstatic|fonts\.)/.test(script.textContent)).length;
     browser.runtime.sendNativeMessage("foundry", { type: "aimode-debug", info });
   }
 
