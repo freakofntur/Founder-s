@@ -22,6 +22,14 @@ const asked = new Map();
 const targets = new Map();
 /** Google's answers by "/goto" address. */
 const answers = new Map();
+/**
+ * Until when no link is asked about: Google answered one with a check of its own ("Verifying your request…",
+ * 2026-12-10, twice in 35 minutes of testing), the step before its robot check ("unusual traffic"), which would stop
+ * every search on the network for an hour or more. Every page asks here, so one pause covers them all.
+ */
+let pauseUntil = 0;
+const PAUSE_MS = 5 * 60 * 1000;
+const LONG_PAUSE_MS = 30 * 60 * 1000;
 
 function isGoogleHost(host) {
   return /(^|\.)google\.[a-z.]+$/.test(host);
@@ -72,7 +80,13 @@ async function ask(href) {
     // Not a redirect off Google: a page of Google's own (one that jumps on by script, its "Verifying your request…"
     // check, or its robot check), for the asking page to read.
     const stayed = isGoogleHost(new URL(response.url).hostname);
-    return { status: response.status, url: response.url, body: stayed ? (await response.text()).slice(0, 200000) : "" };
+    const body = stayed ? (await response.text()).slice(0, 200000) : "";
+    if (response.status === 429 || response.url.includes("/sorry/")) {
+      pauseUntil = Date.now() + LONG_PAUSE_MS;
+    } else if (/Verifying your request|unusual traffic/i.test(body)) {
+      pauseUntil = Date.now() + PAUSE_MS;
+    }
+    return { status: response.status, url: response.url, body };
   } catch (e) {
     // Stopped at the redirect (above): where it pointed.
     const target = targets.get(href);
@@ -88,6 +102,9 @@ browser.runtime.onMessage.addListener(message => {
     return undefined;
   }
   let answer = answers.get(message.href);
+  if (!answer && Date.now() < pauseUntil) {
+    return Promise.resolve({ error: "Google is checking requests: links aren't asked about for a few minutes" });
+  }
   if (!answer) {
     answer = ask(message.href);
     answers.set(message.href, answer);

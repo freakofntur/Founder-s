@@ -782,7 +782,16 @@
       base.setAttribute("href", "https://www.google.com/");
       const style = copy.createElement("style");
       style.textContent = "body { padding: 8px 0 24px !important; }";
-      copy.head.prepend(charset, base);
+      // Laid out as on a narrow phone (320 px, the least Google's boxes are made for) and shrunk to fit the window:
+      // at the window's own width (about 180 px) they cut what matters (2026-12-10: a match's date, place names, the
+      // share price's "today"). The text is smaller, but all of it is there.
+      for (const meta of copy.querySelectorAll('meta[name="viewport"]')) {
+        meta.remove();
+      }
+      const viewport = copy.createElement("meta");
+      viewport.setAttribute("name", "viewport");
+      viewport.setAttribute("content", "width=320");
+      copy.head.prepend(charset, viewport, base);
       copy.head.append(style);
       return "<!DOCTYPE html>" + copy.documentElement.outerHTML;
     } catch (e) {
@@ -884,6 +893,24 @@
     // The page fills in as it loads, and Google may redraw parts of it: mark again for a while.
     const timer = setInterval(mark, 600);
     setTimeout(() => clearInterval(timer), 30000);
+    // In a window narrower than a phone, laid out as on a narrow phone and shrunk to fit, as U1's copy is
+    // (answerSnapshot); a page that loads full screen stays as Google made it.
+    document.addEventListener(
+      "DOMContentLoaded",
+      () => {
+        if (window.innerWidth >= 320) {
+          return;
+        }
+        let viewport = document.querySelector('meta[name="viewport"]');
+        if (!viewport) {
+          viewport = document.createElement("meta");
+          viewport.setAttribute("name", "viewport");
+          document.head?.append(viewport);
+        }
+        viewport.setAttribute("content", "width=320");
+      },
+      { once: true },
+    );
   }
 
   /** Throws, and stops this page's further fetches from Google, if [response] is Google's "unusual traffic" check. */
@@ -1012,6 +1039,10 @@
           }
         } catch (e) {
           followGoto.last = "failed: " + e;
+          // The add-on has paused asking about links (background.js: Google is checking requests): like a refusal.
+          if (/checking requests/.test(String(e))) {
+            followGoto.refused = true;
+          }
         }
         if (!found) {
           cache.delete(href);

@@ -461,7 +461,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     answer is found. A tap in the Group view only opens a window, so the live page (`?foundry=panel`, everything but
     the answer hidden by `isolatePanel`, widgets working) loads on Open (`FoundrySearchGroups.goLive`, replacing the
     copy in history). A card Google fills in by script ("This is taking longer than usual") gets no copy: U1 loads the
-    live page. No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
+    live page. Both are laid out as on a narrow phone (`<meta name="viewport" content="width=320">`) and shrunk to the
+    window (about 180 px wide), where Google's boxes cut what matters (a match's date, place names); the live page only
+    while it loads in a window narrower than 320 px. Draw copies on the Mac with `~/dev-tools/bin/domshot copy.html
+    width height out.png` (WebKit ignores the viewport tag: draw at 320 and shrink the picture). No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
     (base64); render them on the Mac with `qlmanage -t` (Quick Look) to test without searching Google.
   - **Testing page reading on the Mac (no Google searches):** with a file `files/foundry-debug-pages` in the app's
     files (`adb shell run-as org.mozilla.fenix.debug touch files/foundry-debug-pages`, read once per app start), each
@@ -485,7 +488,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     (`googleSaysWait`). On 2026-12-09 about 25 test searches in a row set it off for the whole home network (the
     owner's phone too). Test with single searches a minute or more apart; never batch-probe Google. On 2026-12-10,
     about 12 searches in 35 minutes already got "Verifying your request" answers to `/goto` lookups (twice): keep
-    test searches 5+ minutes apart, and test page reading on saved pages instead (above).
+    test searches 5+ minutes apart, and test page reading on saved pages instead (above). Once Google answers a
+    lookup with that check, the add-on's background page asks about no links for 5 minutes (30 after a `/sorry/` page
+    or 429), for every page at once (`background.js pauseUntil`); the windows' own Google pages stand in meanwhile.
 
 ## Decision log (confirmed by the owner; don't regress)
 
