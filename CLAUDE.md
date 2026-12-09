@@ -438,8 +438,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     (`?foundry=panel`) with everything but the answer hidden (`isolatePanel`), so widgets keep working. No reading view.
   - **Fillers** (one per kind, before the AI's sources): `prefetchTops` on the AI page (runs at `document_start`) reads
     Google's pages as they download and stops at the first result; Google's `/goto` redirects are followed one at a
-    time, stopping at the first that fits. The answer's own sources push fillers along; one equal to the filler goes
-    first.
+    time, stopping at the first that fits. Links in Google's own strips (`inGoogleStrip`: Short videos, Images,
+    People also ask…) are skipped. If Google answers a `/goto` with a page of its own ("Verifying your request…",
+    seen right after its robot check lifted), that page follows no more links (`followGoto.refused`) and U-1 loads
+    instead. The answer's own sources push fillers along; one equal to the filler goes first.
   - **Google's "unusual traffic" check:** a `/sorry/` page or 429 stops all of that page's fetches
     (`googleSaysWait`). On 2026-12-09 about 25 test searches in a row set it off for the whole home network (the
     owner's phone too). Test with single searches a minute or more apart; never batch-probe Google.
