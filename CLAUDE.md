@@ -481,7 +481,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     Google's own strips (`inGoogleStrip`: Short videos, Images,
     People also ask…) are skipped. If Google answers a `/goto` with a page of its own ("Verifying your request…",
     seen right after its robot check lifted), that page follows no more links (`followGoto.refused`) and U-1 loads
-    instead. The answer's own sources push fillers along; one equal to the filler goes first. The quick read runs only
+    instead. Google Translate proxy links (`www-site-com.translate.goog/…?_x_tr_tl=hi`, given for some results when
+    Google guesses another language) become the site's own address (`untranslated`), for fillers and the AI's
+    sources. The answer's own sources push fillers along; one equal to the filler goes first. The quick read runs only
     on the AI page's first load (`firstLoad`: not on a reload, nor when a restart brings the tab back, which is a
     history load); U-1's and U0x0's own reports likewise.
   - **Google's "unusual traffic" check:** a `/sorry/` page or 429 stops all of that page's fetches
