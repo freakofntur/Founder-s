@@ -341,6 +341,16 @@
         const inline = document.createElement("span");
         inline.append(...block.childNodes);
         block.replaceWith(inline);
+        // A block stood on a line of its own: where a word on it now meets a word beside it, a space keeps them apart
+        // (2026-12-10, a weather answer: "Clear" and "Feels like 25°" read "ClearFeels like 25°").
+        const word = /[\p{L}\p{N}]/u;
+        const own = inline.textContent;
+        if (word.test((inline.previousSibling?.textContent || "").slice(-1)) && word.test(own.charAt(0))) {
+          inline.before(" ");
+        }
+        if (word.test(own.slice(-1)) && word.test((inline.nextSibling?.textContent || "").charAt(0))) {
+          inline.after(" ");
+        }
       }
     }
     // Names and terms in the answer are buttons too ("Mallard"): keep their words. Source chips (a site icon, "+1")
