@@ -1055,6 +1055,10 @@ private fun WindowPage(
     if (window.role == FoundryWindow.Role.AI_MODE) {
         LaunchedEffect(current) { FoundrySearchGroups.watchAnswer(context, groupId, current) }
     }
+    // Google's results, Google Images and YouTube's search report their top results, for kinds the answer leaves empty.
+    if (window.role == FoundryWindow.Role.GOOGLE || window.isStandIn) {
+        LaunchedEffect(current) { FoundrySearchGroups.watchTop(context, groupId, current) }
+    }
     var liveView by remember(current) { mutableStateOf<EngineView?>(null) }
     // Overview's card for a group shows its tabs' thumbnails, but the browser only takes them of the selected tab:
     // take one of each window a moment after its page has loaded.

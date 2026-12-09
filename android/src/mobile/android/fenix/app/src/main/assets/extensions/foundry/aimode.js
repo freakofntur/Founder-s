@@ -8,6 +8,9 @@
  * grows and has held still for one check.
  */
 (function () {
+  // Runs once the page's content is in (document_end), not once it has finished loading: Google's pages in the Group
+  // view's windows can keep loading for minutes, and nothing here ran until then (2026-12-09: U0u0 showed plain
+  // Google Images, and U1 never reported its top results).
   // Run once per page, even if the script is injected twice.
   if (window.foundryAiModeRunning) {
     return;
@@ -18,6 +21,14 @@
   // shows in small windows, so a full page is unchanged.
   if (params.get("foundry") === "u1" || params.get("udm") === "2") {
     fitResults();
+    if (params.get("foundry") === "u1") {
+      reportTop("image", topImages);
+    }
+    return;
+  }
+  if (params.get("udm") === "14") {
+    // U1, Google's plain results: its top pages stand in for U2 when the answer cites none.
+    reportTop("page", topPages);
     return;
   }
   if (params.get("udm") !== "50") {
@@ -251,7 +262,7 @@
       for (const img of document.images) {
         const src = img.currentSrc || img.src;
         // Results are big on screen; the chips above them ("Cute", "Drawing") and logos are small.
-        if (!src || seen.has(src) || img.clientWidth < 90 || img.clientHeight < 60 || !img.naturalWidth) {
+        if (!src || seen.has(src) || img.clientWidth < 60 || img.clientHeight < 45 || img.naturalWidth < 60) {
           continue;
         }
         if (img.closest('header, [role="banner"], [role="navigation"]')) {
@@ -307,6 +318,262 @@
     for (const delay of [500, 1500, 3000, 5000, 8000, 12000, 18000, 25000]) {
       setTimeout(fill, delay);
     }
+  }
+
+
+  /**
+   * The top results of the search's own Google window (U1) or Google Images window (U0u0), sent to the app a few
+   * times as the page fills in. The app uses them where the AI answer cites nothing of that kind (owner, 2026-12-09:
+   * "give at least U2, U0u1, U0l1 even if we don't get any source").
+   */
+  function reportTop(kind, find) {
+    let sent = "";
+    const delays = [1500, 4000, 8000, 15000];
+    for (const delay of delays) {
+      setTimeout(async () => {
+        let sources = [];
+        let failure = "";
+        try {
+          sources = await find();
+        } catch (e) {
+          failure = String(e);
+        }
+        const text = JSON.stringify(sources);
+        if (sources.length && text !== sent) {
+          sent = text;
+          browser.runtime.sendNativeMessage("foundry", { type: "top-results", kind, query: params.get("q") || "", sources });
+        } else if (!sent && delay === delays[delays.length - 1]) {
+          // Nothing found: say what the page looked like, for the log.
+          const links = document.querySelectorAll("a[href]").length;
+          const headings = document.querySelectorAll('h3, [role="heading"]').length;
+          const pictures = [...document.images].slice(0, 6).map(i => i.clientWidth + "x" + i.clientHeight).join(" ");
+          const seen = [...document.querySelectorAll('h3, [role="heading"]')]
+            .slice(0, 6)
+            .map(h => h.textContent.trim().slice(0, 24) + " → " + (h.closest("a[href]")?.getAttribute("href") || "-").slice(0, 60))
+            .join(" | ");
+          browser.runtime.sendNativeMessage("foundry", {
+            type: "top-results",
+            kind,
+            sources: [],
+            debug: `none found: ${links} links, ${headings} headings, pictures ${pictures} ${failure} ${seen}`,
+          });
+        }
+      }, delay);
+    }
+  }
+
+  /**
+   * Page parts that are never results: Google's own header, menus, footer and forms. (A function, not a constant: on
+   * Google's results pages this script stops before its later constants are set.)
+   */
+  function notResults() {
+    return 'header, nav, footer, form, [role="navigation"], [role="banner"], [role="contentinfo"]';
+  }
+
+  /**
+   * The real page behind one of Google's "/goto" links (its results link through them too); null if it can't be told.
+   * Stops at the page's headers, without downloading the page itself.
+   */
+  async function followGoto(href) {
+    const cache = (followGoto.cache = followGoto.cache || new Map());
+    if (cache.has(href)) {
+      return cache.get(href);
+    }
+    let found = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(href, { credentials: "include", signal: controller.signal });
+      const landed = new URL(response.url);
+      if (!isGoogleHost(landed.hostname)) {
+        found = landed.href;
+        controller.abort();
+      } else {
+        // A small page that jumps on by script: the first address in it that isn't Google's own.
+        const clean = (await response.text())
+          .slice(0, 200000)
+          .replace(/\\x3d/gi, "=")
+          .replace(/\\x26/gi, "&")
+          .replace(/\\u003d/gi, "=")
+          .replace(/\\u0026/gi, "&")
+          .replace(/\\\//g, "/")
+          .replace(/&amp;/g, "&");
+        for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
+          try {
+            const url = new URL(match[0]);
+            if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
+              found = url.href;
+              break;
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    clearTimeout(timer);
+    cache.set(href, found);
+    return found;
+  }
+
+  /** Google's top results that are plain pages (not Google's own, not videos or pictures), first three. */
+  async function topPages() {
+    const out = [];
+    const take = async (anchor, title) => {
+      let href = anchor.getAttribute("href") || "";
+      // Google's results link through its own "/goto" redirect: follow it to the real page.
+      href = /^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href)
+        ? await followGoto(new URL(href, location.href).href)
+        : unwrap(href);
+      let url;
+      try {
+        url = new URL(href);
+      } catch (e) {
+        return;
+      }
+      if (!/^https?:$/.test(url.protocol) || isGoogleHost(url.hostname) || kindOf(url) !== "page") {
+        return;
+      }
+      if (/(^|\.)youtube\.com$/.test(url.hostname) || out.some(o => o.url === url.href)) {
+        return;
+      }
+      out.push({ url: url.href, title: title.replace(/\s+/g, " ").trim().slice(0, 140) });
+    };
+    // A result is a link with a heading in it.
+    for (const anchor of document.querySelectorAll("a[href]")) {
+      if (out.length >= 3) {
+        break;
+      }
+      const heading = anchor.querySelector('h3, [role="heading"]');
+      if (heading && !anchor.closest(notResults())) {
+        await take(anchor, heading.textContent);
+      }
+    }
+    // Some layouts put the heading beside the link: any outside link with some words in the results.
+    if (!out.length) {
+      for (const anchor of document.querySelectorAll("a[href]")) {
+        if (out.length >= 3) {
+          break;
+        }
+        if (!anchor.closest(notResults()) && anchor.textContent.trim().length > 12) {
+          await take(anchor, anchor.textContent);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Google Images' top pictures, as the pictures themselves: Google's link to the full picture if it has one, else
+   * the picture its page shows for sharing (og:image; one small fetch), else Google's own copy.
+   */
+  async function topImages() {
+    const out = [];
+    // Google keeps each result's full-size picture in the page's data as ["https://…", height, width]; the tiles
+    // themselves have no links (a viewer opens by script).
+    for (const script of document.scripts) {
+      const text = script.textContent;
+      if (out.length >= 2 || !text || text.length < 200) {
+        continue;
+      }
+      for (const match of text.matchAll(/\["(https?:\/\/[^"]{10,500}?)",(\d{2,5}),(\d{2,5})\]/g)) {
+        if (out.length >= 2) {
+          break;
+        }
+        let url;
+        try {
+          url = new URL(JSON.parse('"' + match[1] + '"'));
+        } catch (e) {
+          continue;
+        }
+        const height = Number(match[2]);
+        const width = Number(match[3]);
+        if (isGoogleHost(url.hostname) || height < 200 || width < 200 || out.some(o => o.url === url.href)) {
+          continue;
+        }
+        out.push({ url: url.href, title: "" });
+      }
+    }
+    if (out.length) {
+      return out;
+    }
+    for (const img of document.images) {
+      if (out.length >= 2) {
+        break;
+      }
+      // A result is a picture with its page linked beside it; in a small window most aren't loaded yet, so the
+      // picture's own size can't tell.
+      if (img.closest(notResults()) || !landingPage(img) || (img.naturalWidth && img.naturalWidth < 40)) {
+        continue;
+      }
+      let url = null;
+      const link = img.closest("a[href]");
+      if (link) {
+        try {
+          const full = new URL(link.href, location.href).searchParams.get("imgurl");
+          if (full && /^https?:/i.test(full)) {
+            url = full;
+          }
+        } catch (e) {}
+      }
+      if (!url && out.length === 0) {
+        const page = landingPage(img);
+        if (page) {
+          url = await pictureOf(page);
+        }
+      }
+      const src = img.getAttribute("data-src") || img.currentSrc || img.src;
+      if (!url && /^https?:/i.test(src)) {
+        url = src;
+      }
+      if (url && !out.some(o => o.url === url)) {
+        out.push({ url, title: (img.alt || "").replace(/\s+/g, " ").trim().slice(0, 140) });
+      }
+    }
+    return out;
+  }
+
+  /** The page a Google Images result comes from: an outside link near the picture. */
+  function landingPage(img) {
+    let box = img;
+    for (let level = 0; level < 6 && box; level++, box = box.parentElement) {
+      const page = box.getAttribute?.("data-lpage");
+      if (page) {
+        return page;
+      }
+      for (const anchor of box.querySelectorAll("a[href]")) {
+        try {
+          const url = new URL(unwrap(anchor.getAttribute("href") || "") || "", location.href);
+          if (/^https?:$/.test(url.protocol) && !isGoogleHost(url.hostname)) {
+            return url.href;
+          }
+        } catch (e) {}
+      }
+    }
+    return null;
+  }
+
+  /** The picture a page shows when it is shared (its og:image), from its HTML; null if none. */
+  async function pictureOf(page) {
+    const pictures = (pictureOf.cache = pictureOf.cache || new Map());
+    if (pictures.has(page)) {
+      return pictures.get(page);
+    }
+    let found = null;
+    try {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 6000);
+      const response = await fetch(page, { credentials: "omit", signal: controller.signal });
+      const html = (await response.text()).slice(0, 400000);
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const meta = doc.querySelector(
+        'meta[property="og:image"], meta[property="og:image:url"], meta[name="og:image"], meta[name="twitter:image"]',
+      );
+      const content = meta?.getAttribute("content");
+      if (content) {
+        found = new URL(content, page).href;
+      }
+    } catch (e) {}
+    pictures.set(page, found);
+    return found;
   }
 
   /**

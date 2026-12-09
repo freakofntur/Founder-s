@@ -69,6 +69,7 @@ object FoundryAiMode {
     private var installing = false
     private val waiting = mutableListOf<(WebExtension) -> Unit>()
     private val watched: MutableSet<EngineSession> = Collections.newSetFromMap(WeakHashMap())
+    private val watchedTop: MutableSet<EngineSession> = Collections.newSetFromMap(WeakHashMap())
     private val progress = WeakHashMap<EngineSession, Progress>()
 
     /**
@@ -150,6 +151,49 @@ object FoundryAiMode {
                         val sources = parse(message) ?: return null
                         val done = json.optBoolean("done")
                         main.post { onSources(sources, done) }
+                        return null
+                    }
+                },
+            )
+        }
+    }
+
+    /**
+     * Calls [onTop] on the main thread with the top results that a search's own Google, Google Images or YouTube
+     * window (in [session]) reports: `aimode.js` (reportTop) and `tidy.js` (reportTopVideos). Used where the AI answer
+     * cites nothing of a kind (owner, 2026-12-09).
+     */
+    @MainThread
+    fun watchTop(engine: Engine, session: EngineSession, onTop: (FoundrySource.Kind, List<FoundrySource>) -> Unit) {
+        if (!watchedTop.add(session)) return
+        withExtension(engine) { installed ->
+            installed.registerContentMessageHandler(
+                session,
+                APP_NAME,
+                object : MessageHandler {
+                    override fun onMessage(message: Any, source: EngineSession?): Any? {
+                        val json = message as? JSONObject ?: return null
+                        if (json.optString("type") != "top-results") return null
+                        val kind =
+                            when (json.optString("kind")) {
+                                "video" -> FoundrySource.Kind.VIDEO
+                                "image" -> FoundrySource.Kind.IMAGE
+                                else -> FoundrySource.Kind.PAGE
+                            }
+                        val list = json.optJSONArray("sources") ?: return null
+                        val sources =
+                            (0 until list.length()).mapNotNull { i ->
+                                val item = list.optJSONObject(i) ?: return@mapNotNull null
+                                val url =
+                                    item.optString("url").takeIf { it.startsWith("http") } ?: return@mapNotNull null
+                                FoundrySource(url = url, title = item.optString("title"), kind = kind)
+                            }
+                        val debug = json.optString("debug")
+                        Log.i(
+                            LOG_TAG,
+                            "Top ${kind.name.lowercase()} results: ${sources.joinToString { it.url }} $debug".trim(),
+                        )
+                        if (sources.isNotEmpty()) main.post { onTop(kind, sources) }
                         return null
                     }
                 },

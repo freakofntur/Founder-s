@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "2.73",
+  "version": "2.79",
   "content_scripts": [
     {
       "matches": [
@@ -15,7 +15,7 @@
       "js": [
         "aimode.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_end"
     },
     {
       "matches": [
