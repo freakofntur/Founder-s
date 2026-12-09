@@ -415,6 +415,7 @@ class FoundryGroupViewFragment : DialogFragment() {
         // first results (fetched ahead) usually arrive within seconds and take the opening place; a stand-in loads once
         // the wait is over, or when it is swiped to.
         var standInsMayLoad by remember { mutableStateOf(System.currentTimeMillis() - created > STAND_IN_WAIT_MS) }
+        val standInsNeeded by FoundrySearchGroups.standInsNeeded.collectAsState()
         LaunchedEffect(Unit) {
             val left = STAND_IN_WAIT_MS - (System.currentTimeMillis() - created)
             if (left > 0) delay(left)
@@ -433,7 +434,10 @@ class FoundryGroupViewFragment : DialogFragment() {
                 modifier = Modifier.fillMaxSize().padding(MEDIA_FRAME),
                 verticalArrangement = Arrangement.spacedBy(MEDIA_FRAME),
             ) {
-                listOf(images to rows.upper, videos to rows.lower).filter { it.second.isNotEmpty() }.forEach { (state, windows) ->
+                listOf(
+                    Triple(images, rows.upper, imagesMoved),
+                    Triple(videos, rows.lower, videosMoved),
+                ).filter { it.second.isNotEmpty() }.forEach { (state, windows, moved) ->
                     key(state) {
                         val shown by mostlyVisible(state)
                         val windowsArea = remember { Any() }
@@ -454,8 +458,14 @@ class FoundryGroupViewFragment : DialogFragment() {
                                         .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
                                 edge = 0.dp,
                             ) { i ->
-                                // A stand-in (index 0) loads after the wait, or once it is swiped to past the first.
-                                val loads = i != 0 || standInsMayLoad || (windows.size > 1 && state.currentPage == 0)
+                                // A stand-in (index 0) loads after the wait, once it is swiped to, or at once when
+                                // nothing of its kind was found ahead. Only a swipe counts: while a first picture
+                                // arrives the row still sits on the stand-in for a moment, which loaded it early.
+                                val loads =
+                                    i != 0 ||
+                                        standInsMayLoad ||
+                                        (moved.value && state.currentPage == 0) ||
+                                        "$groupId/${windows[0]?.kind}" in standInsNeeded
                                 Window(windows[i], isShown && i in shown && loads, query, Modifier.fillMaxSize(), onTap = open)
                             }
                             RowDots(state = state, count = windows.size, shown = shown) { outer?.areas?.set(dotsArea, it) }

@@ -365,6 +365,12 @@ object FoundrySearchGroups {
     private val tops = HashMap<String, MutableMap<FoundrySource.Kind, FoundrySource>>()
 
     /**
+     * U0's stand-ins (U0u0 Google Images, U0l0 YouTube on Google) whose first result couldn't be fetched ahead, as
+     * "groupId/KIND": they load at once instead of after their wait, as nothing will take the opening place.
+     */
+    val standInsNeeded = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
      * Each search's still copy of Google's own answer (aimode.js answerSnapshot), until U1's tab is made from it. Not
      * saved: after a restart the tab already holds it, or U1 loads the live page.
      */
@@ -482,7 +488,13 @@ object FoundrySearchGroups {
             session,
             onTop = { kind, sources -> takeTop(app, groupId, kind, sources) },
             onPanel = { url, title, copy -> addPanel(app, groupId, url, title, copy) },
-            onTopMissing = { openGoogleBehind(app, groupId) },
+            onTopMissing = { kind ->
+                if (kind == FoundrySource.Kind.PAGE) {
+                    openGoogleBehind(app, groupId)
+                } else {
+                    standInsNeeded.value += "$groupId/$kind"
+                }
+            },
         ) { sources, done ->
             addSources(app, groupId, sources)
             if (done) stopReading(groupId)

@@ -191,8 +191,15 @@ object FoundryAiMode {
                             if (top != null) {
                                 main.post { onTop?.invoke(top.first, top.second) }
                             } else if (json.optString("debug").startsWith("fetched ahead")) {
-                                // Fetching ahead found nothing (Google's redirects can stall): the stand-in window tries.
-                                val kind = if (json.optString("kind") == "page") FoundrySource.Kind.PAGE else null
+                                // Fetching ahead found nothing (Google's redirects can stall, or it has nothing of
+                                // that kind): that kind's own window (U-1, U0u0 or U0l0) loads to show or find it.
+                                val kind =
+                                    when (json.optString("kind")) {
+                                        "page" -> FoundrySource.Kind.PAGE
+                                        "image" -> FoundrySource.Kind.IMAGE
+                                        "video" -> FoundrySource.Kind.VIDEO
+                                        else -> null
+                                    }
                                 kind?.let { main.post { onTopMissing?.invoke(it) } }
                             }
                             return null
