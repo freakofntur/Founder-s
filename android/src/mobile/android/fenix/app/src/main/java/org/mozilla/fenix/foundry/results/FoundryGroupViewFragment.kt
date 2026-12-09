@@ -370,7 +370,12 @@ class FoundryGroupViewFragment : DialogFragment() {
             modifier = modifier,
             onMenu = { open -> menuFor = if (open) tabId else null },
             onOpen = { id -> onTap?.invoke() ?: openPage(id) },
-            onReload = { id -> requireComponents.useCases.sessionUseCases.reload(id) },
+            // Reloading a copy (Google's answer, a video's picture) brings the live page, not the same copy again.
+            onReload = { id ->
+                if (!FoundrySearchGroups.goLive(requireContext(), groupId, id)) {
+                    requireComponents.useCases.sessionUseCases.reload(id)
+                }
+            },
             onClose = { id -> requireComponents.useCases.tabsUseCases.removeTab(id) },
             onAsk = { w -> FoundrySearchGroups.ensureTab(requireContext(), groupId, w) },
         ) { w ->

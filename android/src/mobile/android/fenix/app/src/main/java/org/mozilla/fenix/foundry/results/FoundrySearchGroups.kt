@@ -538,16 +538,19 @@ object FoundrySearchGroups {
     }
 
     /**
-     * Before a window opens as a Page: if its tab still shows a copy (of Google's own answer, or a video's picture),
-     * the live page takes its place (widgets and videos work there; a tap in the Group view never reaches the page),
-     * replacing the copy in the tab's history.
+     * Before a window opens as a Page, or when it is reloaded: if its tab still shows a copy (of Google's own answer,
+     * or a video's picture), the live page takes its place (widgets and videos work there; a tap in the Group view
+     * never reaches the page), replacing the copy in the tab's history.
+     *
+     * @return Whether the live page was loaded (false: the tab shows its own page already).
      */
     @MainThread
-    fun goLive(context: Context, groupId: String, tabId: String) {
-        val window = load(context)[groupId]?.windows?.firstOrNull { it.tabId == tabId } ?: return
+    fun goLive(context: Context, groupId: String, tabId: String): Boolean {
+        val window = load(context)[groupId]?.windows?.firstOrNull { it.tabId == tabId } ?: return false
         val store = context.components.core.store
-        if (store.state.findTab(tabId)?.content?.url?.startsWith(COPY_ADDRESS) != true) return
+        if (store.state.findTab(tabId)?.content?.url?.startsWith(COPY_ADDRESS) != true) return false
         store.dispatch(EngineAction.LoadUrlAction(tabId, window.url, LIVE_LOAD_FLAGS))
+        return true
     }
 
     /**
