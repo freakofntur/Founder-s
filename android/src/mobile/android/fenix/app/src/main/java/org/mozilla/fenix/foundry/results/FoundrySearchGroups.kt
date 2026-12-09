@@ -538,15 +538,38 @@ object FoundrySearchGroups {
     }
 
     /**
-     * Before U1 opens as a Page: if its tab still shows the copy of Google's own answer, the live page takes its place
-     * (its widgets work there; a tap in the Group view never reaches the page), replacing the copy in the tab's history.
+     * Before a window opens as a Page: if its tab still shows a copy (of Google's own answer, or a video's picture),
+     * the live page takes its place (widgets and videos work there; a tap in the Group view never reaches the page),
+     * replacing the copy in the tab's history.
      */
     @MainThread
     fun goLive(context: Context, groupId: String, tabId: String) {
-        val window = load(context)[groupId]?.windows?.firstOrNull { it.panel && it.tabId == tabId } ?: return
+        val window = load(context)[groupId]?.windows?.firstOrNull { it.tabId == tabId } ?: return
         val store = context.components.core.store
         if (store.state.findTab(tabId)?.content?.url?.startsWith(COPY_ADDRESS) != true) return
         store.dispatch(EngineAction.LoadUrlAction(tabId, window.url, LIVE_LOAD_FLAGS))
+    }
+
+    /**
+     * A page with just a YouTube video's picture, for its window (2026-12-09: each video window loaded YouTube's whole
+     * page, several MB, to show a still picture over it; tidy.js videoThumbnail). Null for other videos.
+     */
+    private fun videoPicture(window: FoundryWindow): String? {
+        if (window.kind != FoundrySource.Kind.VIDEO) return null
+        val uri = Uri.parse(window.url)
+        val host = uri.host.orEmpty().removePrefix("www.").removePrefix("m.")
+        val id =
+            when (host) {
+                "youtube.com" -> uri.getQueryParameter("v") ?: uri.path?.substringAfter("/shorts/", "")
+                "youtu.be" -> uri.path?.trim('/')
+                else -> null
+            }?.takeIf { YOUTUBE_ID.matches(it) } ?: return null
+        val title = window.title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$title</title><style>" +
+            "html,body{margin:0;height:100%;background:#000}" +
+            "body{background:#000 url(\"https://i.ytimg.com/vi/$id/hqdefault.jpg\") center/contain no-repeat}" +
+            "</style></head><body></body></html>"
     }
 
     /** [html] as a page address of its own (base64: the page's "#"s would otherwise end it). */
@@ -724,9 +747,9 @@ object FoundrySearchGroups {
 
     private fun openTab(context: Context, groupId: String, window: FoundryWindow): String {
         val components = context.components
-        // U1's copy of Google's own answer shows at once, without asking Google for the page again; the live page
-        // loads when the window is opened ([goLive]).
-        val copy = if (window.panel) answerCopies.remove(groupId) else null
+        // U1's copy of Google's own answer, and a YouTube video's picture, show at once without loading the page: a
+        // tap in the Group view only opens a window, so the live page loads when it is opened ([goLive]).
+        val copy = if (window.panel) answerCopies.remove(groupId) else videoPicture(window)
         val tabId =
             components.useCases.tabsUseCases.addTab(
                 url = copy?.let(::pageAddress) ?: window.url,
@@ -1022,3 +1045,6 @@ private val LIVE_LOAD_FLAGS: EngineSession.LoadUrlFlags =
 
 /** The start of the copy's address. */
 private const val COPY_ADDRESS = "data:text/html;charset=utf-8;base64,"
+
+/** A YouTube video's id. */
+private val YOUTUBE_ID = Regex("""[\w-]{11}""")

@@ -553,12 +553,12 @@
 
   /**
    * Whether a block at the top of Google's "All" results, by its words, isn't an answer of Google's own: the AI's (L0
-   * has the AI answer), pictures and videos (U0 has them), more questions and searches, word games, ads. Seen
-   * 2026-12-09 on 15 searches. (A function, not a constant: U1's answer page stops this script before its later
-   * constants are set.)
+   * has the AI answer), pictures and videos (U0 has them), more questions and searches, word games, ads, results in
+   * another language ("Results in Gujarati"). Seen 2026-12-09 on 15 searches. (A function, not a constant: U1's
+   * answer page stops this script before its later constants are set.)
    */
   function notAnAnswer(text) {
-    return /^(•\s*)?(An AI Overview|AI Overview|AI Mode|Thinking|People also|Things to know|You may also|Related searches|Images|Short videos|Videos|Top stories|News|Discussions|Perspectives|What people are saying|Word Coach|Sponsored|Ads\b)/i.test(
+    return /^(•\s*)?(An AI Overview|AI Overview|AI Mode|Thinking|People also|Things to know|You may also|Related searches|Images|Short videos|Videos|Top stories|News|Discussions|Perspectives|What people are saying|Word Coach|Sponsored|Ads\b|Results in\b)/i.test(
       text,
     );
   }
