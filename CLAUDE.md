@@ -438,7 +438,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     (`?foundry=panel`) with everything but the answer hidden (`isolatePanel`), so widgets keep working. No reading view.
   - **Fillers** (one per kind, before the AI's sources): `prefetchTops` on the AI page (runs at `document_start`) reads
     Google's pages as they download and stops at the first result; Google's `/goto` redirects are followed one at a
-    time, stopping at the first that fits. Links in Google's own strips (`inGoogleStrip`: Short videos, Images,
+    time, stopping at the first that fits. The add-on's background page (`background.js`) makes those requests and
+    reads Google's redirect itself (webRequest, blocking, its own requests only), so the result's site isn't
+    contacted: 250–600 ms a link instead of 2–4 s. The AI answer's source cards use it too (`resolveGoto`). Links in
+    Google's own strips (`inGoogleStrip`: Short videos, Images,
     People also ask…) are skipped. If Google answers a `/goto` with a page of its own ("Verifying your request…",
     seen right after its robot check lifted), that page follows no more links (`followGoto.refused`) and U-1 loads
     instead. The answer's own sources push fillers along; one equal to the filler goes first.
