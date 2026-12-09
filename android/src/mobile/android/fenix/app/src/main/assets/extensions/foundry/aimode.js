@@ -386,6 +386,15 @@
             : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : ""),
       });
     };
+    // Once Google won't say where its result links go (followGoto.refused), reading on can't find one: stop, and the
+    // app loads that result's own window instead.
+    const orGiveUp = find => async doc => {
+      const found = await find(doc);
+      if (!found.length && followGoto.refused) {
+        throw new Error("Google wouldn't say where its results go");
+      }
+      return found;
+    };
     // One read of Google's "All" results gives both its own answer, if it has one (an isolated view of it becomes U1,
     // owner 2026-12-09), and its first web result (U1's fallback): one request to Google where it was two.
     let answerLooked = false;
@@ -406,9 +415,9 @@
           });
         }
       }
-      return topPages(doc);
+      return orGiveUp(topPages)(doc);
     });
-    look("https://www.google.com/search?udm=14&q=" + encodeURIComponent(q + " site:youtube.com"), "video", topVideos);
+    look("https://www.google.com/search?udm=14&q=" + encodeURIComponent(q + " site:youtube.com"), "video", orGiveUp(topVideos));
     look("https://www.google.com/search?udm=2&tbs=itp:photo&q=" + encodeURIComponent(q + " site:flickr.com"), "image", topImages);
   }
 
@@ -459,6 +468,10 @@
           }
         }
       }
+    } catch (e) {
+      // Given up: the rest of the page isn't downloaded either.
+      reader.cancel().catch(() => {});
+      throw e;
     } finally {
       clearTimeout(stop);
     }
@@ -497,13 +510,34 @@
     return doc.querySelector("#rso") || doc.querySelector('[role="main"]');
   }
 
-  /** The page's first web result: a link with a heading going out through Google's redirect or to another site. */
+  /**
+   * The page's first web result: a link with a heading going out through Google's redirect or to another site, and
+   * not in one of Google's own strips (2026-12-09: "15% of 240" opened with a strip of YouTube Shorts).
+   */
   function firstWebResult(doc) {
     return [...doc.querySelectorAll("a[href]")].find(
       a =>
         a.querySelector('h3, [role="heading"]') &&
-        /^\/goto\?|^\/url\?|^https?:\/\/(?!(www\.)?google\.)/.test(a.getAttribute("href") || ""),
+        /^\/goto\?|^\/url\?|^https?:\/\/(?!(www\.)?google\.)/.test(a.getAttribute("href") || "") &&
+        !inGoogleStrip(a, doc),
     );
+  }
+
+  /**
+   * Whether [anchor] sits in one of Google's own strips on its "All" page (Short videos, Images, People also ask,
+   * Top stories, ads…) rather than in a web result of its own. Their links are no page's first result: U-1, Google's
+   * plain web results, has none of them.
+   */
+  function inGoogleStrip(anchor, doc) {
+    const list = resultsList(doc);
+    if (!list || !list.contains(anchor)) {
+      return false;
+    }
+    let block = anchor;
+    while (block.parentElement && block.parentElement !== list) {
+      block = block.parentElement;
+    }
+    return notAnAnswer(visibleText(block));
   }
 
   /**
@@ -687,11 +721,12 @@
   /**
    * The real page behind one of Google's "/goto" links (its results link through them too); null if it can't be told.
    * Stops at the page's headers, without downloading the page itself. One look per link at a time; a failed one is
-   * tried again on the next look (a slow first try had dropped Google's first result for good).
+   * tried again on the next look (a slow first try had dropped Google's first result for good), unless Google
+   * refused to say (followGoto.refused).
    */
   function followGoto(href) {
     const cache = (followGoto.cache = followGoto.cache || new Map());
-    if (googleSaysWait) {
+    if (googleSaysWait || followGoto.refused) {
       return Promise.resolve(null);
     }
     if (!cache.has(href)) {
@@ -738,6 +773,12 @@
                 }
               } catch (e) {}
             }
+            // Google answered with a page of its own that leads nowhere ("Verifying your request…", 2026-12-09, the
+            // first search after its robot check lifted): its other links won't say either, and asking again, on
+            // every look, only adds to what Google is checking. This page asks no more.
+            if (!found) {
+              followGoto.refused = true;
+            }
           }
         } catch (e) {
           followGoto.last = "failed: " + e;
@@ -783,7 +824,7 @@
         break;
       }
       const heading = anchor.querySelector('h3, [role="heading"]');
-      if (heading && !anchor.closest(notResults())) {
+      if (heading && !anchor.closest(notResults()) && !inGoogleStrip(anchor, doc)) {
         candidates.push([anchor.getAttribute("href") || "", heading.textContent]);
       }
     }
