@@ -434,8 +434,13 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     12 s from the search's start (`STAND_IN_WAIT_MS`) so U0x1 loads first; swiping to them loads them at once.
   - **U1** = Google's own answer (calculator, converter, weather, clock, dictionary, translation, stock, flights,
     places, a person's facts) when its "All" page has one before the first web result (`aimode.js answerBlocks`,
-    `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads). Shown as Google's own page
-    (`?foundry=panel`) with everything but the answer hidden (`isolatePanel`), so widgets keep working. No reading view.
+    `notAnAnswer` drops AI Overview/AI Mode, images, videos, "People also…", ads). U1's tab first shows a still copy
+    of the answer made from the quick read (`answerSnapshot`: answer blocks + path, used CSS rules only, no scripts,
+    `<noscript>` dropped first; loaded as a `data:` address, so Google isn't asked twice): drawn ~1.5 s after the
+    answer is found. A tap in the Group view only opens a window, so the live page (`?foundry=panel`, everything but
+    the answer hidden by `isolatePanel`, widgets working) loads on Open (`FoundrySearchGroups.goLive`, replacing the
+    copy in history). No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
+    (base64); render them on the Mac with `qlmanage -t` (Quick Look) to test without searching Google.
   - **Fillers** (one per kind, before the AI's sources): `prefetchTops` on the AI page (runs at `document_start`) reads
     Google's pages as they download and stops at the first result; Google's `/goto` redirects are followed one at a
     time, stopping at the first that fits. The add-on's background page (`background.js`) makes those requests and
