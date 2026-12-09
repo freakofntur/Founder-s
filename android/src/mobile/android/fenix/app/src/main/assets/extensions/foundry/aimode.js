@@ -732,20 +732,18 @@
     if (!cache.has(href)) {
       const attempt = (async () => {
         let found = null;
-        const controller = new AbortController();
-        // Google can take over 8 s to answer these on a busy connection (2026-12-09: every try aborted at 8 s).
-        const timer = setTimeout(() => controller.abort(), 15000);
         try {
-          const response = await fetch(href, { credentials: "include", signal: controller.signal });
-          checkNotBlocked(response);
-          const landed = new URL(response.url);
-          followGoto.last = response.status + " " + landed.href.slice(0, 160);
+          const started = Date.now();
+          // Google can take over 8 s to answer these on a busy connection (2026-12-09: every try aborted at 8 s).
+          const answer = await withTimeout(lookUpGoto(href), 15000);
+          checkNotBlocked(answer);
+          const landed = new URL(answer.url);
+          followGoto.last = `${answer.status} in ${Date.now() - started} ms ${answer.how} ${landed.href.slice(0, 160)}`;
           if (!isGoogleHost(landed.hostname)) {
             found = landed.href;
-            controller.abort();
           } else {
             // A small page that jumps on by script: the first address in it that isn't Google's own.
-            const body = await response.text();
+            const body = answer.body || "";
             followGoto.last +=
               " | " +
               body
@@ -756,23 +754,7 @@
                 .slice(0, 300) +
               " | links: " +
               [...body.matchAll(/href="([^"]{0,120})"/g)].slice(0, 6).map(m => m[1]).join(" ");
-            const clean = body
-              .slice(0, 200000)
-              .replace(/\\x3d/gi, "=")
-              .replace(/\\x26/gi, "&")
-              .replace(/\\u003d/gi, "=")
-              .replace(/\\u0026/gi, "&")
-              .replace(/\\\//g, "/")
-              .replace(/&amp;/g, "&");
-            for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
-              try {
-                const url = new URL(match[0]);
-                if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
-                  found = url.href;
-                  break;
-                }
-              } catch (e) {}
-            }
+            found = outsideAddressIn(body);
             // Google answered with a page of its own that leads nowhere ("Verifying your request…", 2026-12-09, the
             // first search after its robot check lifted): its other links won't say either, and asking again, on
             // every look, only adds to what Google is checking. This page asks no more.
@@ -783,7 +765,6 @@
         } catch (e) {
           followGoto.last = "failed: " + e;
         }
-        clearTimeout(timer);
         if (!found) {
           cache.delete(href);
         }
@@ -792,6 +773,60 @@
       cache.set(href, attempt);
     }
     return cache.get(href);
+  }
+
+  /**
+   * Google's answer to one of its "/goto" links: {status, url, body}, where it led and, if it stayed on Google, that
+   * page's text. Asked of the add-on's background page (background.js), which reads Google's redirect and stops there,
+   * without contacting the page behind it; followed through from here if that can't be asked.
+   */
+  async function lookUpGoto(href) {
+    const address = new URL(href, location.href).href;
+    let answer;
+    try {
+      answer = await browser.runtime.sendMessage({ type: "goto", href: address });
+    } catch (e) {
+      // No background page to ask: below.
+    }
+    if (answer && answer.error) {
+      throw new Error(answer.error);
+    }
+    if (answer && answer.url) {
+      return { ...answer, how: "redirect read" };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(address, { credentials: "include", signal: controller.signal });
+      if (!isGoogleHost(new URL(response.url).hostname)) {
+        controller.abort();
+        return { status: response.status, url: response.url, body: "", how: "followed" };
+      }
+      return { status: response.status, url: response.url, body: (await response.text()).slice(0, 200000), how: "followed" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The first address in a page of Google's that isn't Google's own (where a "/goto" page jumps on to), or null. */
+  function outsideAddressIn(body) {
+    const clean = body
+      .slice(0, 200000)
+      .replace(/\\x3d/gi, "=")
+      .replace(/\\x26/gi, "&")
+      .replace(/\\u003d/gi, "=")
+      .replace(/\\u0026/gi, "&")
+      .replace(/\\\//g, "/")
+      .replace(/&amp;/g, "&");
+    for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
+      try {
+        const url = new URL(match[0]);
+        if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
+          return url.href;
+        }
+      } catch (e) {}
+    }
+    return null;
   }
 
   /** A result link's real address: Google's "/goto" redirect followed, its "/url" wrapper taken off. */
@@ -1004,42 +1039,13 @@
       return gotoTargets.get(href);
     }
     gotoTargets.set(href, null);
-    // The "/goto" page answers 200 with a tiny page that jumps on by script or meta refresh, so read its text and
-    // take the first address in it that isn't Google's own.
-    fetch(href, { credentials: "include" })
-      .then(response => {
-        // Usually Google forwards straight to the real page: its address is where the request ended.
-        try {
-          const landed = new URL(response.url);
-          if (!isGoogleHost(landed.hostname)) {
-            gotoTargets.set(href, landed.href);
-            return null;
-          }
-        } catch (e) {}
-        return response.text();
-      })
-      .then(text => {
-        if (text === null) {
-          return;
-        }
-        const clean = text
-          .replace(/\\x3d/gi, "=")
-          .replace(/\\x26/gi, "&")
-          .replace(/\\u003d/gi, "=")
-          .replace(/\\u0026/gi, "&")
-          .replace(/\\\//g, "/")
-          .replace(/&amp;/g, "&");
-        let found = "";
-        for (const match of clean.matchAll(/https?:\/\/[^\s"'<>\\)]+/g)) {
-          try {
-            const url = new URL(match[0]);
-            if (!isGoogleHost(url.hostname) && !isNoise(url) && !/(^|\.)(w3\.org|schema\.org)$/.test(url.hostname)) {
-              found = url.href;
-              break;
-            }
-          } catch (e) {}
-        }
-        gotoTargets.set(href, found);
+    // Usually Google's redirect names the real page (read without contacting it, see lookUpGoto); else the "/goto"
+    // page answers 200 with a tiny page that jumps on by script or meta refresh: the first address in it that isn't
+    // Google's own.
+    lookUpGoto(href)
+      .then(answer => {
+        const landed = new URL(answer.url);
+        gotoTargets.set(href, isGoogleHost(landed.hostname) ? outsideAddressIn(answer.body || "") || "" : landed.href);
       })
       .catch(e => {
         gotoTargets.set(href, "");

@@ -6,7 +6,12 @@
     }
   },
   "name": "Foundry Results",
-  "version": "3.30",
+  "version": "3.32",
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
   "content_scripts": [
     {
       "matches": [
@@ -44,6 +49,8 @@
     "geckoViewAddons",
     "nativeMessaging",
     "nativeMessagingFromContent",
-    "<all_urls>"
+    "<all_urls>",
+    "webRequest",
+    "webRequestBlocking"
   ]
 }
