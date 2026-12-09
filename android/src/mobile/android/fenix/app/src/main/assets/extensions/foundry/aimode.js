@@ -108,6 +108,24 @@
     return servedTypes.get(href);
   }
 
+  /** The text a link's "#:~:text=start,end" points at (its start, and its end if any), or "". */
+  function citedText(hash) {
+    const directive = /:~:text=([^&]+)/.exec(hash || "");
+    if (!directive) {
+      return "";
+    }
+    try {
+      return directive[1]
+        .split(",")
+        .filter(part => !part.endsWith("-") && !part.startsWith("-"))
+        .map(part => decodeURIComponent(part))
+        .join(" … ")
+        .slice(0, 300);
+    } catch (e) {
+      return "";
+    }
+  }
+
   function titleOf(anchor) {
     const label = anchor.getAttribute("aria-label") || anchor.textContent || "";
     return label.replace(/\s+/g, " ").trim().slice(0, 140);
@@ -741,6 +759,7 @@
     /** Addresses the answer's video cards point at. */
     const videoKeys = new Set();
     const titles = new Map();
+    const passages = new Map();
     const all = addressesInOrder();
     for (const { href: given, title, via, goto, video } of all) {
       const raw = goto ? resolveGoto(given) : given;
@@ -755,6 +774,8 @@
       if (isGoogleHost(url.hostname) || isNoise(url)) {
         continue;
       }
+      // The sentence Google cites, when its link points at one (#:~:text=…): the window opens there.
+      const passage = citedText(url.hash);
       url.hash = "";
       mobileYouTube(url);
       // One YouTube video, one window: a Short and the same video's watch link count once.
@@ -762,6 +783,9 @@
       const key = /(^|\.)youtube\.com$/.test(url.hostname) && youtubeId ? "yt:" + youtubeId[1] : url.href;
       if (via === "citation") {
         cited.set(key, (cited.get(key) || 0) + 1);
+      }
+      if (passage && !passages.has(key)) {
+        passages.set(key, passage);
       }
       if (via === "label" || via === "link") {
         labelled.add(key);
@@ -801,7 +825,12 @@
     let next = 0;
     return sources
       .map(source => (source.kind === "page" ? pages[next++] : source))
-      .map(({ key, ...rest }) => ({ ...rest, title: titles.get(key) || rest.title, labelled: labelled.has(key) }));
+      .map(({ key, ...rest }) => ({
+        ...rest,
+        title: titles.get(key) || rest.title,
+        labelled: labelled.has(key),
+        passage: passages.get(key) || "",
+      }));
   }
 
   let lastCount = -1;

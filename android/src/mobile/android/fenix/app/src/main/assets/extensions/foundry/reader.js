@@ -54,6 +54,18 @@
    */
   let mode = "lite";
 
+  /** The search this window belongs to (from the app), for opening at the passage that answers it. */
+  let query = "";
+  /** The sentence Google's answer cites from this page, if it said (from the app). */
+  let cited = "";
+  /** The opening of the search's AI answer (from the app), once it is in. */
+  let answer = "";
+  /** Whether the person has touched this page (then its reading view is never moved for them). */
+  let touched = false;
+  window.addEventListener("touchstart", () => (touched = true), { passive: true, capture: true });
+  /** Whether this page's reading view has been taken to its passage already (only the first time it shows). */
+  let jumped = false;
+
   /** What the last lite view asked of the full page: {url, anchor}. Kept in the tab's own session storage. */
   function remembered() {
     try {
@@ -540,6 +552,7 @@
               text-align: center;
               font: 15px/1.55 Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
       .page * { max-width: 100%; box-sizing: border-box; }
+      [data-foundry-passage] { background: rgba(127, 127, 127, 0.14); border-radius: 8px; padding: 6px 4px; }
       ul, ol { padding-left: 0; list-style-position: inside; }
       pre, table { text-align: left; }
       h1 { text-align: center; font-size: 1.3em; line-height: 1.25; margin: 0.2em 0 0.3em; }
@@ -584,6 +597,7 @@
     const found = AI_MODE ? read() : article;
     const body = makeCover(found);
     if (AI_MODE) {
+      tellAnswer(body);
       // Follow the answer while it streams in.
       let shown = body.innerHTML.length;
       refresh = setInterval(() => {
@@ -591,6 +605,7 @@
         if (now && now.content.length !== shown) {
           shown = now.content.length;
           fill(body, now.content);
+          tellAnswer(body);
         }
       }, AI_REFRESH_MS);
     }
@@ -609,6 +624,15 @@
     // The reading view now starts where the page was; until it is scrolled, that is its position.
     lastReaderAnchor = fromPage && same ? fromPage : null;
     readerSeen = true;
+    if (!AI_MODE && !fromPage && !jumped) {
+      jumped = true;
+      const passage = bestPassage(coverPage);
+      if (passage) {
+        markPassage(passage);
+        cover.scrollTop += passage.getBoundingClientRect().top - cover.getBoundingClientRect().top - 12;
+        lastReaderAnchor = readerAnchor();
+      }
+    }
     cover.addEventListener("scroll", noteReader, { passive: true });
     window.visualViewport?.addEventListener("resize", place);
     window.visualViewport?.addEventListener("scroll", place);
@@ -627,6 +651,18 @@
     }
     tidy(template.content);
     body.replaceChildren(template.content);
+  }
+
+  /** L0: the opening of the AI answer goes to the app, for the source windows to find the passages behind it. */
+  let toldAnswer = "";
+  function tellAnswer(body) {
+    // innerText keeps a space between paragraphs and list items ("Breakdown" and "Typical" ran together).
+    const text = (body.innerText || body.textContent || "").replace(/\s+/g, " ").trim().slice(0, 500);
+    if (text.length < 40 || text === toldAnswer) {
+      return;
+    }
+    toldAnswer = text;
+    port?.postMessage({ type: "ai-answer", text });
   }
 
   /** Tells the app (logcat, tag FoundryReader) how long after the page started its reading view showed. */
@@ -669,6 +705,181 @@
         const block = link.closest("p, li, div");
         (block && block.textContent.trim() === link.textContent.trim() ? block : link).remove();
       }
+    }
+  }
+
+
+  /*
+   * The passage that answers the search (owner, 2026-12-09: every tap, swipe or scroll between a search and what you
+   * wanted counts). Like Google's featured snippets, which open a page at the matching passage, a window's reading view
+   * opens at the paragraph that best matches the search, with the search's words in bold: rarer words count for more,
+   * and it only moves when that paragraph is further down and clearly better than the opening ones.
+   */
+  const STOP_WORDS = new Set(
+    ("a an the of in on at to for from by with and or not is are was were be been being do does did how what which " +
+      "who whom whose why when where can could should would will may might must about into than then there their they " +
+      "them this that these those it its as if so vs i me my you your we our also more most very much many some any " +
+      "over under around about up down out make makes made known typically usually often generally according " +
+      "while during after before between each other such only just than like into onto per via")
+      .split(" "),
+  );
+
+  function stem(word) {
+    let w = word;
+    if (w.length > 4 && w.endsWith("ies")) {
+      w = w.slice(0, -3) + "y";
+    } else if (w.length > 4 && /[sxzh]es$/.test(w)) {
+      w = w.slice(0, -2);
+    } else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) {
+      w = w.slice(0, -1);
+    }
+    // Gently: "hunting" → "hunt", "recorded" → "record", but "speed" and "during" stay whole.
+    if (w.length > 6 && w.endsWith("ing")) {
+      w = w.slice(0, -3);
+    } else if (w.length > 6 && w.endsWith("ed") && !w.endsWith("eed")) {
+      w = w.slice(0, -2);
+    }
+    return w;
+  }
+
+  function wordsOf(text) {
+    return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 1 && !STOP_WORDS.has(w)).map(stem);
+  }
+
+  /** Whether a set of words holds [word]: the same word, or one sharing its first five letters. */
+  function holds(words, word) {
+    if (words.has(word)) {
+      return true;
+    }
+    if (word.length < 5) {
+      return false;
+    }
+    const start = word.slice(0, 5);
+    for (const w of words) {
+      if (w.length >= 5 && w.slice(0, 5) === start) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The paragraph in [root] that answers the search, if one further down clearly does; null otherwise. */
+  function bestPassage(root, keep = () => true) {
+    // The sentence the answer cites, if known: the paragraph holding it.
+    const flat = text => text.toLowerCase().replace(/\s+/g, " ").trim();
+    const start = flat(cited.split(" … ")[0]).slice(0, 40);
+    if (start.length >= 12 && root) {
+      for (const block of root.querySelectorAll("p, li, dd, blockquote, td, figcaption, h2, h3")) {
+        if (keep(block) && flat(block.textContent).includes(start)) {
+          port?.postMessage({ type: "reader-result", reason: `passage: cited "${start}"`, ms: 0, url: location.href });
+          return block;
+        }
+      }
+    }
+    // The answer's opening lines hold its facts; further on it wanders, and every extra word blurs the match.
+    const asked = [...new Set(wordsOf(query + " " + cited + " " + answer.slice(0, 260)))];
+    if (!asked.length || !root) {
+      port?.postMessage({ type: "reader-result", reason: `passage: no search words ("${query}")`, ms: 0, url: location.href });
+      return null;
+    }
+    const blocks = [...root.querySelectorAll("p, li, dd, blockquote, h2, h3, figcaption")].filter(
+      b => keep(b) && b.textContent.trim().length > 30 && !b.querySelector("p, li"),
+    );
+    if (blocks.length < 4) {
+      port?.postMessage({ type: "reader-result", reason: `passage: only ${blocks.length} blocks`, ms: 0, url: location.href });
+      return null;
+    }
+    const words = blocks.map(b => new Set(wordsOf(b.textContent)));
+    const rarity = new Map(
+      asked.map(t => [t, Math.log(1 + blocks.length / (1 + words.filter(w => holds(w, t)).length))]),
+    );
+    const fromSearch = new Set(wordsOf(query));
+    let best = -1;
+    let bestScore = 0;
+    let openingScore = 0;
+    let bestFound = 0;
+    let bestNumbers = 0;
+    words.forEach((w, i) => {
+      let score = 0;
+      let found = 0;
+      let numbers = 0;
+      for (const t of asked) {
+        if (holds(w, t)) {
+          found++;
+          // A number from the answer is the surest sign of the passage that backs it up.
+          const isNumber = /\d/.test(t);
+          numbers += isNumber ? 1 : 0;
+          score += rarity.get(t) * (isNumber ? 2 : fromSearch.has(t) ? 1.2 : 1);
+        }
+      }
+      if (fromSearch.size > 1 && [...fromSearch].every(t => holds(w, t))) {
+        score *= 1.5;
+      }
+      if (i < 3) {
+        openingScore = Math.max(openingScore, score);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = i;
+        bestFound = found;
+        bestNumbers = numbers;
+      }
+    });
+    // One stray word ("tear stripes run from the eyes") is not enough: two different words, or a number.
+    const jump = best >= 3 && bestScore >= openingScore * 1.3 && (bestFound >= 2 || bestNumbers >= 1);
+    port?.postMessage({
+      type: "reader-result",
+      reason: `passage: [${asked}] in ${blocks.length} blocks, best #${best} ${bestScore.toFixed(1)} vs opening ${openingScore.toFixed(1)}: ${jump ? "jump" : "stay"} "${best >= 0 ? blocks[best].textContent.trim().slice(0, 60) : ""}"`,
+      ms: 0,
+      url: location.href,
+    });
+    return jump ? blocks[best] : null;
+  }
+
+  /** The AI answer came in after the reading view opened, and nobody has touched it: look again for its passage. */
+  function rePick() {
+    const root = cover ? coverPage : document.body;
+    const passage = cover ? bestPassage(root) : bestPassage(root, b => !!b.closest("[data-fk]") && b.getClientRects().length > 0);
+    const before = root?.querySelector("[data-foundry-passage]");
+    if (!passage || passage === before) {
+      return;
+    }
+    before?.removeAttribute("data-foundry-passage");
+    markPassage(passage);
+    if (cover) {
+      cover.scrollTop += passage.getBoundingClientRect().top - cover.getBoundingClientRect().top - 12;
+      lastReaderAnchor = readerAnchor();
+    } else {
+      window.scrollTo(0, window.scrollY + passage.getBoundingClientRect().top - 12);
+      styleAnchor = elementAt();
+    }
+  }
+
+  /** The search's words in [block] in bold, and the block lightly tinted, so the eye lands on it. */
+  function markPassage(block) {
+    const asked = new Set(wordsOf(query));
+    block.setAttribute("data-foundry-passage", "");
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      texts.push(node);
+    }
+    for (const node of texts) {
+      const parts = node.data.split(/([\p{L}\p{N}]+)/u);
+      if (!parts.some(part => part && asked.size && holds(asked, stem(part.toLowerCase())))) {
+        continue;
+      }
+      const fragment = document.createDocumentFragment();
+      for (const part of parts) {
+        if (part && /[\p{L}\p{N}]/u.test(part) && !STOP_WORDS.has(part.toLowerCase()) && holds(asked, stem(part.toLowerCase()))) {
+          const strong = document.createElement("b");
+          strong.textContent = part;
+          fragment.append(strong);
+        } else if (part) {
+          fragment.append(part);
+        }
+      }
+      node.replaceWith(fragment);
     }
   }
 
@@ -852,6 +1063,8 @@
     :root[data-foundry-style] :is(pre, table)[data-fk] { display: block !important; overflow-x: auto !important;
       text-align: left !important; }
     :root[data-foundry-style] mark[data-fk] { background: none !important; font-weight: bold !important; }
+    :root[data-foundry-style] [data-foundry-passage] { background-color: rgba(127, 127, 127, 0.14) !important;
+      border-radius: 8px !important; padding: 6px 4px !important; }
   `;
 
   /** The element at the top of the window and how far into it ({el, ratio}); null at the very top. */
@@ -943,6 +1156,15 @@
     removeCurtain();
     goToElement(from);
     styleAnchor = from;
+    if (!from && !jumped) {
+      jumped = true;
+      const passage = bestPassage(document.body, b => !!b.closest("[data-fk]") && b.getClientRects().length > 0);
+      if (passage) {
+        markPassage(passage);
+        window.scrollTo(0, window.scrollY + passage.getBoundingClientRect().top - 12);
+        styleAnchor = elementAt();
+      }
+    }
     reportShown("style");
     const viewport = window.visualViewport;
     port?.postMessage({
@@ -1148,6 +1370,14 @@
       heard = true;
       wanted = !!message.reader;
       mode = message.mode || "lite";
+      query = message.query || query;
+      cited = message.passage || cited;
+      if (message.answer && message.answer !== answer) {
+        answer = message.answer;
+        if (jumped && !touched && (cover || styled)) {
+          rePick();
+        }
+      }
       if (handingOff) {
         // The full page is loading under the reading view: it goes once the page has loaded (finishHandoff); back in
         // a window, it simply stays.

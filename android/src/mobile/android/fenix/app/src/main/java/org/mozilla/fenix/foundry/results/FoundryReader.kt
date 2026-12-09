@@ -86,7 +86,7 @@ object FoundryReader {
                         override fun onPortConnected(port: Port) {
                             main.post {
                                 ports[tabId] = port
-                                post(port, wanted[tabId] == true)
+                                post(port, tabId, wanted[tabId] == true)
                             }
                         }
 
@@ -96,6 +96,16 @@ object FoundryReader {
 
                         override fun onPortMessage(message: Any, port: Port) {
                             val json = message as? JSONObject ?: return
+                            if (json.optString("type") == "ai-answer") {
+                                val text = json.optString("text")
+                                main.post {
+                                    // Every window of the search hears it, to find its passage.
+                                    FoundrySearchGroups.setAnswer(tabId, text).forEach { other ->
+                                        ports[other]?.let { post(it, other, wanted[other] == true) }
+                                    }
+                                }
+                                return
+                            }
                             if (json.optString("type") == "reader-result") {
                                 Log.i(
                                     LOG_TAG,
@@ -132,11 +142,23 @@ object FoundryReader {
     fun show(tabId: String, on: Boolean) {
         if (wanted[tabId] == on) return
         wanted[tabId] = on
-        ports[tabId]?.let { post(it, on) }
+        ports[tabId]?.let { post(it, tabId, on) }
     }
 
-    private fun post(port: Port, on: Boolean) {
-        runCatching { port.postMessage(JSONObject().put("reader", on).put("mode", modeNow())) }
+    private fun post(port: Port, tabId: String, on: Boolean) {
+        runCatching {
+            port.postMessage(
+                JSONObject()
+                    .put("reader", on)
+                    .put("mode", modeNow())
+                    // The search the window belongs to: its reading view opens at the passage that answers it.
+                    .put("query", FoundrySearchGroups.queryOf(tabId).orEmpty())
+                    // The sentence the answer cites from it, if any: better still than the search's words.
+                    .put("passage", FoundrySearchGroups.passageOf(tabId).orEmpty())
+                    // The opening of the AI answer: its facts and numbers find the passage that backs them up.
+                    .put("answer", FoundrySearchGroups.answerOf(tabId).orEmpty()),
+            )
+        }
     }
 
     /** The mode a page should use now: "auto" picks by the connection, as data costs money only when metered. */

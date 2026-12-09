@@ -26,7 +26,14 @@ import java.util.WeakHashMap
  * @param labelled Found by the answer's spoken labels ("title, video, watch on YouTube"): such videos come first in U1's
  *   video row, right after the YouTube search (owner, 2026-12-06).
  */
-data class FoundrySource(val url: String, val title: String, val kind: Kind, val labelled: Boolean = false) {
+data class FoundrySource(
+    val url: String,
+    val title: String,
+    val kind: Kind,
+    val labelled: Boolean = false,
+    /** The sentence the answer cites from this source (its link's #:~:text=), or "": its window opens there. */
+    val passage: String = "",
+) {
     /** What a source is, read from its address. */
     enum class Kind { PAGE, VIDEO, IMAGE }
 
@@ -219,7 +226,16 @@ object FoundryAiMode {
                     "image" -> FoundrySource.Kind.IMAGE
                     else -> FoundrySource.Kind.PAGE
                 }
-            FoundrySource(url = url, title = item.optString("title"), kind = kind, labelled = item.optBoolean("labelled"))
-        }.also { Log.i(LOG_TAG, "AI Mode cited ${it.size} $via: ${it.joinToString { s -> "${s.kind} ${s.url}" }}") }
+            FoundrySource(
+                url = url,
+                title = item.optString("title"),
+                kind = kind,
+                labelled = item.optBoolean("labelled"),
+                passage = item.optString("passage"),
+            )
+        }.also {
+            val passages = it.count { s -> s.passage.isNotEmpty() }
+            Log.i(LOG_TAG, "AI Mode cited ${it.size} $via, $passages with passages: ${it.joinToString { s -> "${s.kind} ${s.url}" }}")
+        }
     }
 }

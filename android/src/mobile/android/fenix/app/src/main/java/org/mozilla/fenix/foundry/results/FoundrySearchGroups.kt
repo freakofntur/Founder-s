@@ -63,6 +63,8 @@ data class FoundryWindow(
      * source with the same address), else -1. That one comes first in its row (owner, 2026-12-09).
      */
     val topRank: Int = -1,
+    /** The sentence the answer cites from this source, or "" (see [FoundrySource.passage]). */
+    val passage: String = "",
 ) {
     /**
      * What the window holds; [FoundrySearchGroup.rows] places windows by role. [TAB] is a tab of a normal group.
@@ -366,6 +368,32 @@ object FoundrySearchGroups {
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val state = MutableStateFlow<Map<String, FoundrySearchGroup>?>(null)
 
+    /** The search a tab's window belongs to, if any: its windows' reading views jump to the passage it asks about. */
+    fun queryOf(tabId: String): String? = state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } }?.query
+
+    /** The opening of each search's AI answer, by group (see [setAnswer]). Not saved. */
+    private val answers = HashMap<String, String>()
+
+    /**
+     * The opening of the AI answer in the AI Mode tab [tabId] (L0's reading view sends it): the facts and numbers in it
+     * find the passage that backs them up in each source's window. Returns the tabs of that search's windows.
+     */
+    @MainThread
+    fun setAnswer(tabId: String, text: String): List<String> {
+        val group = state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } } ?: return emptyList()
+        if (answers[group.id] == text) return emptyList()
+        answers[group.id] = text
+        return group.windows.mapNotNull { it.tabId }.filter { it != tabId }
+    }
+
+    /** The opening of the AI answer of the search a tab's window belongs to, if it is in. */
+    fun answerOf(tabId: String): String? =
+        state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } }?.let { answers[it.id] }
+
+    /** The sentence the answer cites from a tab's window, if any. */
+    fun passageOf(tabId: String): String? =
+        state.value?.values?.firstNotNullOfOrNull { g -> g.windows.firstOrNull { it.tabId == tabId } }?.passage
+
     /** Every remembered group by id, once loaded. */
     fun groups(context: Context): StateFlow<Map<String, FoundrySearchGroup>?> {
         load(context)
@@ -664,6 +692,7 @@ object FoundrySearchGroups {
                             it.title,
                             it.kind,
                             labelled = it.labelled,
+                            passage = it.passage,
                         )
                     }
                     .filter { it.key !in known && sourceIdentity(it.url) !in identities }
@@ -692,6 +721,7 @@ object FoundrySearchGroups {
                                 labelled = w.labelled || seen.labelled,
                                 filler = false,
                                 title = seen.title.ifBlank { w.title },
+                                passage = w.passage.ifBlank { seen.passage },
                                 // A source placed as a page turns into a video once its video card is read, or a
                                 // picture once the site says it serves one (owner, 2026-12-08).
                                 kind = if (seen.kind != FoundrySource.Kind.PAGE) seen.kind else w.kind,
@@ -828,6 +858,7 @@ object FoundrySearchGroups {
                                     .put("labelled", w.labelled)
                                     .put("filler", w.filler)
                                     .put("topRank", w.topRank)
+                                    .put("passage", w.passage)
                             },
                         ),
                     )
@@ -857,6 +888,7 @@ object FoundrySearchGroups {
                             labelled = w.optBoolean("labelled"),
                             filler = w.optBoolean("filler"),
                             topRank = w.optInt("topRank", -1),
+                            passage = w.optString("passage"),
                         )
                     },
             )
