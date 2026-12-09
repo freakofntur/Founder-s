@@ -415,6 +415,10 @@
         const read = await readUntilFound(address, find);
         sources = read.sources;
         lastDoc = read.doc;
+        // ("page" is saved when its answer is looked for.)
+        if (kind !== "page") {
+          savePage(q + " " + kind, read.doc);
+        }
         failure = `(${Math.round(read.bytes / 1024)} KB read)`;
       } catch (e) {
         failure = String(e);
@@ -1010,7 +1014,8 @@
         try {
           const started = Date.now();
           // Google can take over 8 s to answer these on a busy connection (2026-12-09: every try aborted at 8 s).
-          const answer = await withTimeout(lookUpGoto(href), 15000);
+          // Urgent: the search's own first result is what U1 and U0 show first (background.js lets it go ahead).
+          const answer = await withTimeout(lookUpGoto(href, true), 15000);
           checkNotBlocked(answer);
           const landed = new URL(answer.url);
           followGoto.last = `${answer.status} in ${Date.now() - started} ms ${answer.how} ${landed.href.slice(0, 160)}`;
@@ -1059,11 +1064,11 @@
    * page's text. Asked of the add-on's background page (background.js), which reads Google's redirect and stops there,
    * without contacting the page behind it; followed through from here if that can't be asked.
    */
-  async function lookUpGoto(href) {
+  async function lookUpGoto(href, urgent = false) {
     const address = new URL(href, location.href).href;
     let answer;
     try {
-      answer = await browser.runtime.sendMessage({ type: "goto", href: address });
+      answer = await browser.runtime.sendMessage({ type: "goto", href: address, urgent });
     } catch (e) {
       // No background page to ask: below.
     }

@@ -493,6 +493,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     test searches 5+ minutes apart, and test page reading on saved pages instead (above). Once Google answers a
     lookup with that check, the add-on's background page asks about no links for 5 minutes (30 after a `/sorry/` page
     or 429), for every page at once (`background.js pauseUntil`); the windows' own Google pages stand in meanwhile.
+    Lookups also take turns, 0.4–0.7 s apart (`inTurn`): an AI answer's source cards had all been looked up at once (9
+    in a second or two), a burst that looks automated. The search's own first results (`followGoto`, urgent) go ahead
+    of the cards. A search makes about 9–11 lookups; each is logged ("Foundry link lookup N", tag WebExtensions).
 
 ## Decision log (confirmed by the owner; don't regress)
 

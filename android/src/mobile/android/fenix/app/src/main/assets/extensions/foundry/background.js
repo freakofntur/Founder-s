@@ -4,7 +4,7 @@
  * Foundry's background page. It tells where one of Google's "/goto" result links leads by reading Google's redirect
  * itself and stopping there, so the page behind the link isn't contacted (2026-12-09: following a link through to its
  * page took 2–4 s of U1's wait, the time that page's own site took to answer). Content scripts (aimode.js) ask with
- * {type: "goto", href} and get {status, url, body}: where it led, and Google's text if it stayed on Google.
+ * {type: "goto", href, urgent} and get {status, url, body}: where it led, and Google's text if it stayed on Google.
  *
  * Only this page's own requests are watched (tabId -1): a tap on a result in a page is never touched.
  */
@@ -97,16 +97,64 @@ async function ask(href) {
   }
 }
 
+/**
+ * Lookups take turns: one at a time, about half a second apart. An AI answer's source cards all wanted theirs at once
+ * (9 within a second or two for a football search, on top of the quick read's), and a burst like that is what Google
+ * checks ("Verifying your request…", 2026-12-10). Results come a little later; the cards' windows sit further right.
+ */
+const waiting = [];
+let busy = false;
+let lookups = 0;
+const GAP_MS = 400;
+
+/**
+ * Runs [task] in its turn. An urgent one (the search's own first results, which U1 and U0 show first) goes ahead of
+ * the others still waiting (the AI's cards, whose windows sit further right).
+ */
+function inTurn(task, urgent) {
+  return new Promise(resolve => {
+    const at = urgent ? waiting.findIndex(item => !item.urgent) : -1;
+    waiting.splice(at < 0 ? waiting.length : at, 0, { task, resolve, urgent });
+    nextTurn();
+  });
+}
+
+async function nextTurn() {
+  if (busy || !waiting.length) {
+    return;
+  }
+  busy = true;
+  const { task, resolve } = waiting.shift();
+  try {
+    resolve(await task());
+  } catch (e) {
+    resolve({ error: String(e) });
+  }
+  setTimeout(() => {
+    busy = false;
+    nextTurn();
+  }, GAP_MS + Math.random() * 300);
+}
+
+const PAUSED = { error: "Google is checking requests: links aren't asked about for a few minutes" };
+
 browser.runtime.onMessage.addListener(message => {
   if (!message || message.type !== "goto" || !/^https:\/\/www\.google\.com\/goto\?/.test(message.href || "")) {
     return undefined;
   }
   let answer = answers.get(message.href);
   if (!answer && Date.now() < pauseUntil) {
-    return Promise.resolve({ error: "Google is checking requests: links aren't asked about for a few minutes" });
+    return Promise.resolve(PAUSED);
   }
   if (!answer) {
-    answer = ask(message.href);
+    // A lookup that waited its turn while a pause began isn't made either.
+    answer = inTurn(() => (Date.now() < pauseUntil ? PAUSED : ask(message.href)), message.urgent === true);
+    // For the log (logcat, GeckoConsole): how many lookups a search makes, and when.
+    const started = Date.now();
+    const number = ++lookups;
+    answer.then(result =>
+      console.info(`Foundry link lookup ${number}: ${result.error || result.status} after ${Date.now() - started} ms`),
+    );
     answers.set(message.href, answer);
     setTimeout(() => answers.delete(message.href), KEEP_MS);
     // A failure isn't kept: the next page to ask tries again.
