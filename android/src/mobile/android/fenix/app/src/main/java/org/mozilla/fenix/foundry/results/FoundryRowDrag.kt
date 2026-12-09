@@ -28,6 +28,8 @@ class FoundryRowDrag(
     private val state: PagerState,
     private val scope: CoroutineScope,
     private val flingPxPerS: Float,
+    /** The row this row sits in (U0's images and videos sit in the U row), or null. */
+    private val parent: FoundryRowDrag? = null,
 ) {
     private var start = 0
     private var settling: Job? = null
@@ -42,6 +44,10 @@ class FoundryRowDrag(
      */
     private var owner: Any? = null
 
+    /** Whether the current swipe's way is known yet, and whether it moves [parent] instead of this row. */
+    private var decided = false
+    private var handedOff = false
+
     /**
      * A sideways drag started; it stops any fling or settling still running.
      *
@@ -54,6 +60,8 @@ class FoundryRowDrag(
         // skip a window.
         start = if (settling?.isActive == true) settlingTo else state.currentPage
         settling?.cancel()
+        decided = false
+        handedOff = false
         return true
     }
 
@@ -65,15 +73,31 @@ class FoundryRowDrag(
         owner = null
     }
 
-    /** The finger moved [dx] pixels sideways. */
+    /**
+     * The finger moved [dx] pixels sideways. On the first window, a swipe further back, or on the last, a swipe further
+     * on, moves the row this one sits in instead (owner, 2026-12-09: on U0's last dot, swiping on moves the U row).
+     */
     fun drag(who: Any, dx: Float) {
-        if (owner === who) state.dispatchRawDelta(-dx)
+        if (owner !== who) return
+        if (!decided && dx != 0f) {
+            decided = true
+            val atFirst = state.currentPage == 0 && state.currentPageOffsetFraction <= 0f
+            val atLast = state.currentPage == state.pageCount - 1 && state.currentPageOffsetFraction >= 0f
+            val outward = (dx > 0 && atFirst) || (dx < 0 && atLast)
+            handedOff = outward && parent?.begin(who) == true
+        }
+        if (handedOff) parent?.drag(who, dx) else state.dispatchRawDelta(-dx)
     }
 
     /** The finger lifted, moving sideways at [velocity] pixels per second. */
     fun end(who: Any, velocity: Float) {
         if (owner !== who) return
         owner = null
+        if (handedOff) {
+            handedOff = false
+            parent?.end(who, velocity)
+            return
+        }
         val moved = state.currentPage + state.currentPageOffsetFraction - start
         val target =
             when {

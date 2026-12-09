@@ -290,7 +290,9 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 status = if (isReading) readingStatus(search) else null,
                                 upperOpening = FoundryRows.UPPER_OPENING,
                                 lowerOpening = FoundryRows.LOWER_OPENING,
-                                openAtStart = search.hasNoSources,
+                                // Fillers give every row something, so a search no longer jumps to Google's
+                                // own windows when the answer cites nothing (U-1 stays off screen).
+                                openAtStart = false,
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
@@ -376,8 +378,6 @@ class FoundryGroupViewFragment : DialogFragment() {
     @Composable
     private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
         val outer = LocalNestedRows.current
-        val key = remember { Any() }
-        DisposableEffect(outer) { onDispose { outer?.areas?.remove(key) } }
         // U0 and its own view share one remembered position, so each opens where the other was left (owner,
         // 2026-12-06).
         val context = LocalContext.current
@@ -392,22 +392,40 @@ class FoundryGroupViewFragment : DialogFragment() {
             snapshotFlow { Triple(images.settledPage, videos.settledPage, imagesMoved.value || videosMoved.value) }
                 .collect { (i, v, moved) -> if (moved) FoundrySearchGroups.savePosition(context, place, i, v) }
         }
-        // A tap anywhere on U0 (its windows or the space between them, not its dots) opens U0's own view at the image
-        // and video it shows now.
+        // A tap anywhere on U0 (its windows, its frame or the space between them, not its dots) opens U0's own view at
+        // the image and video it shows now.
         val open = { showMedia(true, images.currentPage, videos.currentPage) }
-        Column(
-            modifier =
-                modifier
-                    .onGloballyPositioned { outer?.areas?.set(key, it.boundsInRoot()) }
-                    .pointerInput(Unit) { detectTapGestures(onTap = { open() }) },
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        // U0 is a tile like the others, in a frame of its own (owner, 2026-12-09): swipes that start on its images or
+        // videos (or their dots) move that inner row; swipes on the frame, or between the rows, move the U row, so U0
+        // can be swiped along from any dot.
+        Surface(
+            modifier = modifier.pointerInput(Unit) { detectTapGestures(onTap = { open() }) },
+            shape = CARD_SHAPE,
+            color = MaterialTheme.colorScheme.surfaceBright,
+            shadowElevation = 4.dp,
         ) {
-            listOf(images to rows.upper, videos to rows.lower).filter { it.second.isNotEmpty() }.forEach { (state, windows) ->
-                val shown by mostlyVisible(state)
-                WindowRow(state = state, pageSize = PageSize.Fill, modifier = Modifier.weight(1f), edge = 0.dp) { i ->
-                    Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize(), onTap = open)
+            Column(
+                modifier = Modifier.fillMaxSize().padding(MEDIA_FRAME),
+                verticalArrangement = Arrangement.spacedBy(MEDIA_FRAME),
+            ) {
+                listOf(images to rows.upper, videos to rows.lower).filter { it.second.isNotEmpty() }.forEach { (state, windows) ->
+                    key(state) {
+                        val shown by mostlyVisible(state)
+                        val area = remember { Any() }
+                        DisposableEffect(outer) { onDispose { outer?.areas?.remove(area) } }
+                        Column(
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { outer?.areas?.set(area, it.boundsInRoot()) },
+                        ) {
+                            WindowRow(state = state, pageSize = PageSize.Fill, modifier = Modifier.weight(1f), edge = 0.dp) { i ->
+                                Window(windows[i], isShown && i in shown, query, Modifier.fillMaxSize(), onTap = open)
+                            }
+                            RowDots(state = state, count = windows.size, shown = shown)
+                        }
+                    }
                 }
-                RowDots(state = state, count = windows.size, shown = shown)
             }
         }
     }
@@ -513,6 +531,9 @@ private val GAP = 10.dp
  * exactly at the panel's edges and don't show (owner, 2026-12-01: no slivers at the edges).
  */
 private val EDGE = GAP
+
+/** U0's frame around its images and videos, and the space between them: where a swipe moves the U row. */
+private val MEDIA_FRAME = 10.dp
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
 
 @Composable
@@ -724,7 +745,9 @@ private fun WindowRow(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
-    val rowDrag = remember(state) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density) }
+    // A row inside another row's window (U0's images and videos) hands swipes past its ends to that row.
+    val parent = LocalRowDrag.current
+    val rowDrag = remember(state, parent) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent) }
     // Rows inside this row's windows (U0's images and videos) take the swipes that start on them.
     val inner = remember { NestedRows() }
     var origin by remember { mutableStateOf(Offset.Zero) }

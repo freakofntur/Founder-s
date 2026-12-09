@@ -396,7 +396,8 @@
       const attempt = (async () => {
         let found = null;
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
+        // Google can take over 8 s to answer these on a busy connection (2026-12-09: every try aborted at 8 s).
+        const timer = setTimeout(() => controller.abort(), 15000);
         try {
           const response = await fetch(href, { credentials: "include", signal: controller.signal });
           const landed = new URL(response.url);

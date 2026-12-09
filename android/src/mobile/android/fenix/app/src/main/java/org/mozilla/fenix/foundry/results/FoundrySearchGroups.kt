@@ -99,8 +99,11 @@ data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryW
     }
 
     companion object {
-        /** The window a search group's upper row opens on: U0 (Google's results) and U1 (owner, 2026-12-05). */
-        const val UPPER_OPENING = 0
+        /**
+         * The window a search group's upper row opens on: U0 (its images and videos) and U1. Google's results are U-1,
+         * one swipe back, off screen (owner, 2026-12-09).
+         */
+        const val UPPER_OPENING = 1
 
         /** The lower row opens on L0, Google's AI answer: often good enough as a first read (owner, 2026-12-01). */
         const val LOWER_OPENING = 0
@@ -159,7 +162,7 @@ data class FoundrySearchGroup(
         val addedMedia = added.filter { it.kind != FoundrySource.Kind.PAGE }
         if (!sourcesRead) {
             return FoundryRows(
-                upper = listOf(MEDIA_WINDOW) + google + listOf(null) + addedPages,
+                upper = google + listOf(MEDIA_WINDOW) + listOf(null) + addedPages,
                 lower = ai + asks + addedMedia,
             )
                 .shownOnce()
@@ -172,8 +175,10 @@ data class FoundrySearchGroup(
         // No cited pages: the window after U1 says so, instead of leaving a blank space.
         // U0 is the images and videos (inline, their own rows), U1 Google's results, then the cited pages (owner,
         // 2026-12-06: the split window sits leftmost, so it doesn't get in the way of swiping the U row).
+        // U-1 is Google's results, off screen to the left (owner, 2026-12-09: "like we had it in the beginning"), then
+        // U0 and the pages from U1 on. L-1 is kept free for a dictionary.
         return FoundryRows(
-            upper = listOf(MEDIA_WINDOW) + google + pages.ifEmpty { listOf(null) } + addedPages,
+            upper = google + listOf(MEDIA_WINDOW) + pages.ifEmpty { listOf(null) } + addedPages,
             lower = ai + asks + addedMedia,
         ).shownOnce()
     }
@@ -310,7 +315,8 @@ object FoundrySearchGroups {
     private const val FILE_NAME = "foundry-search-groups.json"
 
     /** Where each group's rows were left, by group id; kept for every kind of group, search or not. */
-    private const val POSITIONS_FILE = "foundry-group-positions.json"
+    /** Where groups were left. A new name on 2026-12-09: U-1 shifted the upper row, so old positions were one off. */
+    private const val POSITIONS_FILE = "foundry-group-positions-2.json"
 
     /** The most groups whose row positions are remembered; the least recently moved are dropped first. */
     private const val MAX_POSITIONS = 100
@@ -395,9 +401,15 @@ object FoundrySearchGroups {
         val engine = app.components.core.engine
         FoundryAiMode.withExtension(engine) {
             val tabId = openTab(app, id, group.windows.first())
+            // U-1, Google's results, is off screen but read from the start: its top page is U1's fallback.
+            val googleTab = openTab(app, id, group.windows.first { it.role == FoundryWindow.Role.GOOGLE })
             scope.launch {
                 val session = awaitSession(app, tabId) ?: return@launch
                 watchAnswer(app, id, session)
+            }
+            scope.launch {
+                val session = awaitSession(app, googleTab) ?: return@launch
+                watchTop(app, id, session)
             }
         }
         reading.value += id
