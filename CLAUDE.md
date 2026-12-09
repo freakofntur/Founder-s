@@ -76,6 +76,16 @@ accordingly. Say so plainly when something is a poor use of time. Ask before big
   `FoundryReader.prepare` now tells it as soon as the tab has a page. Switch modes for measuring with
   `run-as org.mozilla.fenix.debug sh -c 'echo style > files/foundry-preview-mode'` (lite, cover or style; restart the
   app). Not yet measured on the phone or on ad-heavy sites, where lite should save more.
+  **Measured (2026-12-10): one search, before and after the 9 Dec evening work** (U1 copy of Google's answer, `/goto`
+  read at the redirect, U0x0 only on swipe, picture-only video windows). Emulator, one run each of similar searches,
+  app CPU and received data from just before the search to 40 s after (scratchpad `searchbench.sh`; browser cache
+  warm in both, which flatters the old build):
+
+  | Search | Data, 3.30 → 3.41 | CPU, 3.30 → 3.41 |
+  |---|---|---|
+  | weather (Delhi → Chennai) | 7.9 → 1.6 MB | 75.9 → 51.2 s |
+  | how-to (boil → poach an egg) | 9.3 → 4.6 MB | 53.2 → 47.3 s |
+
   **Chosen (owner: "do your best", 2026-12-09): "auto"** = lite on metered connections (mobile data), style on Wi-Fi;
   in either, a page that has loaded already (opened before) goes back into its window restyled, at the exact line.
   Opening a lite window keeps the reading view over the full page until it has loaded, then fades.
