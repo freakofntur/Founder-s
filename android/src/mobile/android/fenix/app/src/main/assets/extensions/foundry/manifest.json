@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "3.57",
+  "version": "3.59",
   "background": {
     "scripts": [
       "background.js"

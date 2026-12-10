@@ -483,9 +483,9 @@ object FoundrySearchGroups {
             session,
             onTop = { kind, sources -> takeTop(app, groupId, kind, sources) },
             onPanel = { url, title, copy -> addPanel(app, groupId, url, title, copy) },
-            onTopMissing = { kind ->
-                if (kind == FoundrySource.Kind.PAGE) openGoogleBehind(app, groupId) else crawlStandIn(app, groupId, kind)
-            },
+            // A picture or video the quick read couldn't find stays a stand-in that loads only when swiped to (owner,
+            // 2026-12-10: U0x1 is found by reading page sources, never by loading U0x0's pages).
+            onTopMissing = { kind -> if (kind == FoundrySource.Kind.PAGE) openGoogleBehind(app, groupId) },
         ) { sources, done ->
             addSources(app, groupId, sources)
             if (done) stopReading(groupId)
@@ -511,23 +511,6 @@ object FoundrySearchGroups {
         val google = load(context)[groupId]?.windows?.firstOrNull { it.role == FoundryWindow.Role.GOOGLE } ?: return
         if (google.tabId != null) return
         val tabId = openTab(context, groupId, google)
-        scope.launch {
-            val session = awaitSession(context, tabId) ?: return@launch
-            watchTop(context, groupId, session)
-        }
-    }
-
-    /**
-     * When the quick read found no picture or video, U0u0 or U0l0 (Google Images, or Google's results on YouTube) is read
-     * in the background for its first one instead, which becomes U0u1 or U0l1 (owner, 2026-12-10: "U0x0 just needs to
-     * be crawled through"; it had loaded in its window, before U0x1). Its window shows it only when swiped to.
-     */
-    @MainThread
-    private fun crawlStandIn(context: Context, groupId: String, kind: FoundrySource.Kind) {
-        val (images, videos) = load(context)[groupId]?.mediaPreview() ?: return
-        val standIn = (if (kind == FoundrySource.Kind.IMAGE) images else videos)?.takeIf { it.isStandIn } ?: return
-        if (standIn.tabId != null) return
-        val tabId = openTab(context, groupId, standIn)
         scope.launch {
             val session = awaitSession(context, tabId) ?: return@launch
             watchTop(context, groupId, session)

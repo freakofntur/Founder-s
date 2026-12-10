@@ -445,10 +445,14 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   - **U0** = a frame with two inner rows: U0u0 = Google Images photos for "<q> site:flickr.com" (`udm=2&tbs=itp:photo`),
     U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) show
     only when swiped to (a real swipe: `KeepOpeningUntilMoved`'s moved flag, not just "row on index 0", which was
-    briefly true while a first picture arrived and loaded them early). Owner, 2026-12-10: "U0x0 just needs to be
-    crawled through": if the quick read found nothing of their kind, the stand-in's page loads in the background,
-    unseen, and its page script reports its first result as U0x1 (`FoundrySearchGroups.crawlStandIn`, like U-1's
-    `openGoogleBehind`); the window says "Finding pictures…/videos…" meanwhile. No timed load any more. Video windows get a tiny still page (`FoundrySearchGroups.videoPicture`, a `data:` address like
+    briefly true while a first picture arrived and loaded them early). Owner, 2026-12-10: U0x1 is "found through
+    crawlers on page source itself rather than having to load the whole U0x0 webpages": a stand-in never loads on its
+    own (no timer, no background load); the window says "Finding pictures…/videos…" until U0x1 arrives. Pictures are
+    read from Google Images' source as it downloads (`readRawUntil` + `rawImageFinder`: the full pictures sit in its
+    data about 600 KB in; no page building), first photos on flickr.com, then photos from anywhere when Flickr has
+    none. Videos come from Google's results on youtube.com (DOM + one `/goto` lookup each, real videos first).
+    YouTube's own results page can't be read from a page's background request: it answers "No results found" (it
+    serves results only to page visits; disguising the request was ruled out). Video windows get a tiny still page (`FoundrySearchGroups.videoPicture`, a `data:` address like
     U1's copy): YouTube's and Dailymotion's picture; for Facebook, Instagram, TikTok, Vimeo (no picture without their
     page, which plays the video muted in the window) a play sign and the site's name above the title caption. The
     video's page (several MB) loads only when the window is opened (`goLive`).

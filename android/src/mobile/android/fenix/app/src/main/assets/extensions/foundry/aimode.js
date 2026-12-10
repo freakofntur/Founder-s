@@ -399,7 +399,7 @@
         savePage.wanted = browser.runtime.sendNativeMessage("foundry", { type: "debug-pages-wanted" });
       }
       if ((await savePage.wanted) === true) {
-        const html = "<!DOCTYPE html>" + doc.documentElement.outerHTML;
+        const html = typeof doc === "string" ? doc : "<!DOCTYPE html>" + doc.documentElement.outerHTML;
         browser.runtime.sendNativeMessage("foundry", { type: "debug-page", name, html });
       }
     } catch (e) {}
@@ -407,21 +407,31 @@
 
   function prefetchTops() {
     const q = params.get("q") || "";
-    const look = async (address, kind, find) => {
+    // Each kind tries its readers in turn until one finds a result. A reader with [raw] scans the page's source as it
+    // downloads, without building the page (owner, 2026-12-10: U0x1 is "found through crawlers on page source itself
+    // rather than having to load the whole U0x0 webpages"); the others build the page from what has come so far.
+    const look = async (kind, readers) => {
       let sources = [];
-      let failure = "";
+      const notes = [];
       let lastDoc = null;
-      try {
-        const read = await readUntilFound(address, find);
-        sources = read.sources;
-        lastDoc = read.doc;
-        // ("page" is saved when its answer is looked for.)
-        if (kind !== "page") {
-          savePage(q + " " + kind, read.doc);
+      for (const reader of readers) {
+        try {
+          const read = reader.raw
+            ? await readRawUntil(reader.address, reader.find())
+            : await readUntilFound(reader.address, reader.find);
+          sources = read.sources;
+          lastDoc = read.doc || null;
+          notes.push(`${reader.name}: ${Math.round(read.bytes / 1024)} KB read`);
+          // ("page" is saved when its answer is looked for.)
+          if (kind !== "page") {
+            savePage(`${q} ${kind} ${reader.name}`, read.doc || read.text);
+          }
+          if (sources.length) {
+            break;
+          }
+        } catch (e) {
+          notes.push(`${reader.name}: ${e}`);
         }
-        failure = `(${Math.round(read.bytes / 1024)} KB read)`;
-      } catch (e) {
-        failure = String(e);
       }
       browser.runtime.sendNativeMessage("foundry", {
         type: "top-results",
@@ -431,15 +441,15 @@
         // Not "fetched ahead" when Google asked to wait: the app then doesn't load the stand-in window instead.
         debug:
           (sources.length
-            ? "fetched ahead " + failure
+            ? "fetched ahead (" + notes.join("; ") + ")"
             : googleSaysWait
               ? "not fetched: Google asks to check for unusual traffic"
-              : "fetched ahead, none found " + failure + (lastDoc ? describe(lastDoc) : "")) +
+              : "fetched ahead, none found (" + notes.join("; ") + ")" + (lastDoc ? describe(lastDoc) : "")) +
           (kind === "page" ? topOutline : ""),
       });
     };
     // Once Google won't say where its result links go (followGoto.refused), reading on can't find one: stop, and the
-    // app loads that result's own window instead.
+    // next reader (or the app) takes over.
     const orGiveUp = find => async doc => {
       const found = await find(doc);
       if (!found.length && followGoto.refused) {
@@ -451,30 +461,142 @@
     // owner 2026-12-09), and its first web result (U1's fallback): one request to Google where it was two.
     let answerLooked = false;
     let topOutline = "";
-    look("https://www.google.com/search?q=" + encodeURIComponent(q), "page", async doc => {
-      // The top of the page is complete once its first web result has arrived.
-      if (!firstWebResult(doc)) {
-        return [];
-      }
-      if (!answerLooked) {
-        answerLooked = true;
-        topOutline = outlineTop(doc);
-        savePage(q + " all", doc);
-        const area = answerArea(doc);
-        if (area) {
-          browser.runtime.sendNativeMessage("foundry", {
-            type: "panel",
-            url: "https://www.google.com/search?foundry=panel&q=" + encodeURIComponent(q),
-            title: area.title,
-            words: area.words,
-            snapshot: answerSnapshot(doc),
-          });
+    const google = "https://www.google.com/search?";
+    look("page", [
+      {
+        name: "google",
+        address: google + "q=" + encodeURIComponent(q),
+        find: async doc => {
+          // The top of the page is complete once its first web result has arrived.
+          if (!firstWebResult(doc)) {
+            return [];
+          }
+          if (!answerLooked) {
+            answerLooked = true;
+            topOutline = outlineTop(doc);
+            savePage(q + " all", doc);
+            const area = answerArea(doc);
+            if (area) {
+              browser.runtime.sendNativeMessage("foundry", {
+                type: "panel",
+                url: google + "foundry=panel&q=" + encodeURIComponent(q),
+                title: area.title,
+                words: area.words,
+                snapshot: answerSnapshot(doc),
+              });
+            }
+          }
+          return orGiveUp(topPages)(doc);
+        },
+      },
+    ]);
+    // Videos: Google's results on youtube.com (U0l0), real videos first (videoFirst). YouTube's own results page
+    // can't be read this way: it answers a page's background request with "No results found" (2026-12-10).
+    look("video", [
+      { name: "google", address: google + "udm=14&q=" + encodeURIComponent(q + " site:youtube.com"), find: orGiveUp(topVideos) },
+    ]);
+    // Pictures: Google Images' photos on flickr.com (U0u0), read from the source; the full pictures' addresses sit in
+    // its data, about 600 KB in. Photos from anywhere when Flickr has none (2026-12-10: "holika dahan 2027 date").
+    look("image", [
+      {
+        name: "flickr",
+        raw: true,
+        address: google + "udm=2&tbs=itp:photo&q=" + encodeURIComponent(q + " site:flickr.com"),
+        find: rawImageFinder,
+      },
+      { name: "photos", raw: true, address: google + "udm=2&tbs=itp:photo&q=" + encodeURIComponent(q), find: rawImageFinder },
+    ]);
+  }
+
+  /**
+   * Reads a page's source as it downloads and stops as soon as [find] finds results in the text so far: a crawler on
+   * the source, which never builds the page, so it can look at every piece as it comes (building the page every 48 KB
+   * cost the answer page's own thread on a phone). A Google page, fetched as the page this runs on would. [find] may
+   * build the page itself at the end ([done]) as a last way in.
+   */
+  async function readRawUntil(address, find) {
+    if (googleSaysWait) {
+      throw new Error("Google asked to check for unusual traffic");
+    }
+    const response = await withTimeout(fetchAsPage(address), 20000);
+    checkNotBlocked(response);
+    if (!response.ok) {
+      throw new Error(`${response.status} from ${new URL(address).hostname}`);
+    }
+    let reader = null;
+    try {
+      reader = response.body.getReader();
+    } catch (e) {
+      // No stream to read: the whole page, then.
+    }
+    if (!reader) {
+      const text = await withTimeout(response.text(), 20000);
+      return { sources: await find(text, true), text, bytes: text.length };
+    }
+    const decoder = new TextDecoder();
+    let text = "";
+    const stop = setTimeout(() => reader.cancel().catch(() => {}), 20000);
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        const value = chunk.value ?? chunk.wrappedJSObject?.value;
+        if (value) {
+          text += decoder.decode(value, { stream: true });
+        }
+        const sources = await find(text, chunk.done);
+        if (sources.length || chunk.done) {
+          // Found: the rest of the page isn't downloaded.
+          reader.cancel().catch(() => {});
+          return { sources, text, bytes: text.length };
         }
       }
-      return orGiveUp(topPages)(doc);
-    });
-    look("https://www.google.com/search?udm=14&q=" + encodeURIComponent(q + " site:youtube.com"), "video", orGiveUp(topVideos));
-    look("https://www.google.com/search?udm=2&tbs=itp:photo&q=" + encodeURIComponent(q + " site:flickr.com"), "image", topImages);
+    } catch (e) {
+      reader.cancel().catch(() => {});
+      throw e;
+    } finally {
+      clearTimeout(stop);
+    }
+  }
+
+  /**
+   * Google Images' first full-size picture, from its page's source as it downloads: Google keeps each result's
+   * picture in the page's data as ["https://…", height, width]. Each call scans only what is new (with an overlap for
+   * an entry split between pieces). At the end, with none found that way, the page is built once and read as before.
+   */
+  function rawImageFinder() {
+    let from = 0;
+    return async (text, done) => {
+      const entry = /\["(https?:\/\/[^"]{10,500}?)",(\d{2,5}),(\d{2,5})\]/g;
+      entry.lastIndex = Math.max(0, from - 1200);
+      from = text.length;
+      for (let match = entry.exec(text); match; match = entry.exec(text)) {
+        let url;
+        try {
+          url = new URL(JSON.parse('"' + match[1] + '"'));
+        } catch (e) {
+          continue;
+        }
+        if (goodPicture(url, Number(match[2]), Number(match[3]))) {
+          return [{ url: url.href, title: "" }];
+        }
+      }
+      return done ? topImages(new DOMParser().parseFromString(text, "text/html")) : [];
+    };
+  }
+
+  /**
+   * Whether a picture from Google Images' data can stand for the search: not Google's own, big enough, not a Flickr
+   * member's profile picture (2026-12-09: a stranger's face for "100 eur to inr"), nor a link only Google's crawler is
+   * shown the picture at (lookaside.instagram.com, lookaside.fbsbx.com: a browser gets the post's login page).
+   */
+  function goodPicture(url, height, width) {
+    return (
+      !isGoogleHost(url.hostname) &&
+      !url.hostname.startsWith("lookaside.") &&
+      height >= 200 &&
+      width >= 200 &&
+      !url.pathname.includes("/buddyicons/")
+    );
   }
 
   /**
@@ -512,8 +634,10 @@
         if (value) {
           html += decoder.decode(value, { stream: true });
         }
-        // Parsing is the costly part: look again every 48 KB, and at the end.
-        if (done || html.length - looked > 49152) {
+        // Parsing is the costly part: look again every 48 KB once result links have started to arrive (before any,
+        // there is nothing to find), and at the end.
+        const links = /\/goto\?url=|\/url\?(q|sa)=/.test(html);
+        if (done || (links && html.length - looked > 49152)) {
           looked = html.length;
           const doc = new DOMParser().parseFromString(html, "text/html");
           const sources = await find(doc);
@@ -1238,17 +1362,7 @@
         }
         const height = Number(match[2]);
         const width = Number(match[3]);
-        // Not a Flickr member's profile picture (2026-12-09: a stranger's face for "100 eur to inr"), nor a link only
-        // Google's crawler is shown the picture at (lookaside.instagram.com, lookaside.fbsbx.com: a browser gets the
-        // post's login page; 2026-12-10, "5 feet 8 inches in cm").
-        if (
-          isGoogleHost(url.hostname) ||
-          url.hostname.startsWith("lookaside.") ||
-          height < 200 ||
-          width < 200 ||
-          url.pathname.includes("/buddyicons/") ||
-          out.some(o => o.url === url.href)
-        ) {
+        if (!goodPicture(url, height, width) || out.some(o => o.url === url.href)) {
           continue;
         }
         out.push({ url: url.href, title: "" });

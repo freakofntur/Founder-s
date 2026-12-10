@@ -418,8 +418,8 @@ class FoundryGroupViewFragment : DialogFragment() {
         // the image and video it shows now.
         val open = { showMedia(true, images.currentPage, videos.currentPage) }
         // U0u1 and U0l1 load before U0u0 and U0l0 (owner, 2026-12-09), and the stand-ins only show when swiped to
-        // (owner, 2026-12-10: "U0x0 just needs to be crawled through"): their first results are read ahead, or read
-        // from their pages in the background (FoundrySearchGroups.crawlStandIn), and take the opening place.
+        // (owner, 2026-12-10: "U0x0 just needs to be crawled through"): the first picture and video are read from page
+        // sources ahead (aimode.js prefetchTops) and take the opening place.
         // U0 is a tile like the others, in a frame of its own (owner, 2026-12-09): swipes that start on its images or
         // videos (or their dots) move that inner row; swipes on the frame, or between the rows, move the U row, so U0
         // can be swiped along from any dot.
