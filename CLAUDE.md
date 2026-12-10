@@ -443,11 +443,12 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   - **U-1** = Google's results (`udm=14`), off screen; it loads only when swiped to, or if U1's fallback couldn't be
     fetched ahead (`FoundrySearchGroups.openGoogleBehind`). L-1 is kept free (owner's plan: a dictionary).
   - **U0** = a frame with two inner rows: U0u0 = Google Images photos for "<q> site:flickr.com" (`udm=2&tbs=itp:photo`),
-    U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) load
+    U0l0 = Google `udm=14` for "<q> site:youtube.com"; U0u1/U0l1… the pictures and videos. The stand-ins (U0x0) show
     only when swiped to (a real swipe: `KeepOpeningUntilMoved`'s moved flag, not just "row on index 0", which was
-    briefly true while a first picture arrived and loaded them early); if the quick read found nothing of their kind
-    they load at once (`standInsNeeded`); if nothing has arrived after 12 s (`STAND_IN_WAIT_MS`) the visible
-    stand-in loads. Video windows get a tiny still page (`FoundrySearchGroups.videoPicture`, a `data:` address like
+    briefly true while a first picture arrived and loaded them early). Owner, 2026-12-10: "U0x0 just needs to be
+    crawled through": if the quick read found nothing of their kind, the stand-in's page loads in the background,
+    unseen, and its page script reports its first result as U0x1 (`FoundrySearchGroups.crawlStandIn`, like U-1's
+    `openGoogleBehind`); the window says "Finding pictures…/videos…" meanwhile. No timed load any more. Video windows get a tiny still page (`FoundrySearchGroups.videoPicture`, a `data:` address like
     U1's copy): YouTube's and Dailymotion's picture; for Facebook, Instagram, TikTok, Vimeo (no picture without their
     page, which plays the video muted in the window) a play sign and the site's name above the title caption. The
     video's page (several MB) loads only when the window is opened (`goLive`).
@@ -463,7 +464,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
     the answer hidden by `isolatePanel`, widgets working) loads on Open (`FoundrySearchGroups.goLive`, replacing the
     copy in history). A card Google fills in by script ("This is taking longer than usual") gets no copy: U1 loads the
     live page. Both are laid out as on a narrow phone (`<meta name="viewport" content="width=320">`) and shrunk to the
-    window (about 180 px wide), where Google's boxes cut what matters (a match's date, place names); the live page only
+    window (about 180 px wide), where Google's boxes cut what matters (a match's date, place names); the copy sits in
+    the middle of the window when shorter than it, a short answer's words (≤ 30: a clock) centred too (owner,
+    2026-12-10; narrower layouts broke a clock's time over two lines); the live page only
     while it loads in a window narrower than 320 px. Draw copies on the Mac with `~/dev-tools/bin/domshot copy.html
     width height out.png` (WebKit ignores the viewport tag: draw at 320 and shrink the picture). No reading view. Debug copies: they are in `files/mozilla_components_session_storage_gecko.json`
     (base64); render them on the Mac with `qlmanage -t` (Quick Look) to test without searching Google.

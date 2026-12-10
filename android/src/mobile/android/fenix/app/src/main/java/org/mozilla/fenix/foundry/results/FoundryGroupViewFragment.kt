@@ -314,7 +314,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
                                     if (window?.role == FoundryWindow.Role.MEDIA) {
-                                        MediaWindow(search.mediaRows(tabs), isShown, search.query, search.created, modifier)
+                                        MediaWindow(search.mediaRows(tabs), isShown, search.query, modifier)
                                     } else {
                                         Window(
                                             window,
@@ -398,7 +398,7 @@ class FoundryGroupViewFragment : DialogFragment() {
      * open on the answer's first image and video (U0u1, U0l1); Google Images and YouTube's search are one swipe back.
      */
     @Composable
-    private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, created: Long, modifier: Modifier) {
+    private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
         val outer = LocalNestedRows.current
         // U0 and its own view share one remembered position, so each opens where the other was left (owner,
         // 2026-12-06).
@@ -417,16 +417,9 @@ class FoundryGroupViewFragment : DialogFragment() {
         // A tap anywhere on U0 (its windows, its frame or the space between them, not its dots) opens U0's own view at
         // the image and video it shows now.
         val open = { showMedia(true, images.currentPage, videos.currentPage) }
-        // U0u1 and U0l1 load before U0u0 and U0l0 (owner, 2026-12-09): early in a search the stand-ins wait, as their
-        // first results (fetched ahead) usually arrive within seconds and take the opening place; a stand-in loads once
-        // the wait is over, or when it is swiped to.
-        var standInsMayLoad by remember { mutableStateOf(System.currentTimeMillis() - created > STAND_IN_WAIT_MS) }
-        val standInsNeeded by FoundrySearchGroups.standInsNeeded.collectAsState()
-        LaunchedEffect(Unit) {
-            val left = STAND_IN_WAIT_MS - (System.currentTimeMillis() - created)
-            if (left > 0) delay(left)
-            standInsMayLoad = true
-        }
+        // U0u1 and U0l1 load before U0u0 and U0l0 (owner, 2026-12-09), and the stand-ins only show when swiped to
+        // (owner, 2026-12-10: "U0x0 just needs to be crawled through"): their first results are read ahead, or read
+        // from their pages in the background (FoundrySearchGroups.crawlStandIn), and take the opening place.
         // U0 is a tile like the others, in a frame of its own (owner, 2026-12-09): swipes that start on its images or
         // videos (or their dots) move that inner row; swipes on the frame, or between the rows, move the U row, so U0
         // can be swiped along from any dot.
@@ -464,14 +457,9 @@ class FoundryGroupViewFragment : DialogFragment() {
                                         .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
                                 edge = 0.dp,
                             ) { i ->
-                                // A stand-in (index 0) loads after the wait, once it is swiped to, or at once when
-                                // nothing of its kind was found ahead. Only a swipe counts: while a first picture
-                                // arrives the row still sits on the stand-in for a moment, which loaded it early.
-                                val loads =
-                                    i != 0 ||
-                                        standInsMayLoad ||
-                                        (moved.value && state.currentPage == 0) ||
-                                        "$groupId/${windows[0]?.kind}" in standInsNeeded
+                                // A stand-in (index 0) shows once it is swiped to. Only a swipe counts: while a
+                                // first picture arrives the row still sits on the stand-in for a moment.
+                                val loads = i != 0 || (moved.value && state.currentPage == 0)
                                 Window(windows[i], isShown && i in shown && loads, query, Modifier.fillMaxSize(), onTap = open)
                             }
                             RowDots(state = state, count = windows.size, shown = shown) { outer?.areas?.set(dotsArea, it) }
@@ -586,7 +574,6 @@ private val GAP = 10.dp
 private val EDGE = GAP
 
 /** How long, from the start of a search, U0u0 and U0l0 wait for U0u1 and U0l1 to load first. */
-private const val STAND_IN_WAIT_MS = 12_000L
 
 /** U0's frame around its images and videos, and the space between them: where a swipe moves the U row. */
 private val MEDIA_FRAME = 10.dp

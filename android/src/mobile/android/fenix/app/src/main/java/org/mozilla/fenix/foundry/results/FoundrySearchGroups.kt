@@ -365,12 +365,6 @@ object FoundrySearchGroups {
     private val tops = HashMap<String, MutableMap<FoundrySource.Kind, FoundrySource>>()
 
     /**
-     * U0's stand-ins (U0u0 Google Images, U0l0 YouTube on Google) whose first result couldn't be fetched ahead, as
-     * "groupId/KIND": they load at once instead of after their wait, as nothing will take the opening place.
-     */
-    val standInsNeeded = MutableStateFlow<Set<String>>(emptySet())
-
-    /**
      * Each search's still copy of Google's own answer (aimode.js answerSnapshot), until U1's tab is made from it. Not
      * saved: after a restart the tab already holds it, or U1 loads the live page.
      */
@@ -490,11 +484,7 @@ object FoundrySearchGroups {
             onTop = { kind, sources -> takeTop(app, groupId, kind, sources) },
             onPanel = { url, title, copy -> addPanel(app, groupId, url, title, copy) },
             onTopMissing = { kind ->
-                if (kind == FoundrySource.Kind.PAGE) {
-                    openGoogleBehind(app, groupId)
-                } else {
-                    standInsNeeded.value += "$groupId/$kind"
-                }
+                if (kind == FoundrySource.Kind.PAGE) openGoogleBehind(app, groupId) else crawlStandIn(app, groupId, kind)
             },
         ) { sources, done ->
             addSources(app, groupId, sources)
@@ -521,6 +511,23 @@ object FoundrySearchGroups {
         val google = load(context)[groupId]?.windows?.firstOrNull { it.role == FoundryWindow.Role.GOOGLE } ?: return
         if (google.tabId != null) return
         val tabId = openTab(context, groupId, google)
+        scope.launch {
+            val session = awaitSession(context, tabId) ?: return@launch
+            watchTop(context, groupId, session)
+        }
+    }
+
+    /**
+     * When the quick read found no picture or video, U0u0 or U0l0 (Google Images, or Google's results on YouTube) is read
+     * in the background for its first one instead, which becomes U0u1 or U0l1 (owner, 2026-12-10: "U0x0 just needs to
+     * be crawled through"; it had loaded in its window, before U0x1). Its window shows it only when swiped to.
+     */
+    @MainThread
+    private fun crawlStandIn(context: Context, groupId: String, kind: FoundrySource.Kind) {
+        val (images, videos) = load(context)[groupId]?.mediaPreview() ?: return
+        val standIn = (if (kind == FoundrySource.Kind.IMAGE) images else videos)?.takeIf { it.isStandIn } ?: return
+        if (standIn.tabId != null) return
+        val tabId = openTab(context, groupId, standIn)
         scope.launch {
             val session = awaitSession(context, tabId) ?: return@launch
             watchTop(context, groupId, session)

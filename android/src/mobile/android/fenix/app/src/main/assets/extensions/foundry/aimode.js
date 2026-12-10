@@ -784,8 +784,17 @@
       charset.setAttribute("charset", "utf-8");
       const base = copy.createElement("base");
       base.setAttribute("href", "https://www.google.com/");
+      // In the middle of the window (owner, 2026-12-10: "centring the knowledge panel along the vertical and horizontal
+      // of U1", a clock sat in the window's top corner): down the middle when it is shorter than the window, and a
+      // short answer's words (a clock, a sum) across the middle too; a big box keeps its own layout.
+      const short = blocks.map(visibleText).join(" ").split(" ").length <= 30;
       const style = copy.createElement("style");
-      style.textContent = "body { padding: 8px 0 24px !important; }";
+      style.textContent =
+        "html { height: 100% !important; }" +
+        " body { padding: 8px 0 24px !important; min-height: 100% !important; box-sizing: border-box !important;" +
+        " display: flex !important; flex-direction: column !important; justify-content: center !important;" +
+        (short ? " text-align: center !important;" : "") +
+        " }";
       // Laid out as on a narrow phone (320 px, the least Google's boxes are made for) and shrunk to fit the window:
       // at the window's own width (about 180 px) they cut what matters (2026-12-10: a match's date, place names, the
       // share price's "today"). The text is smaller, but all of it is there.
