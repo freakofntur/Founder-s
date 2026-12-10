@@ -24,6 +24,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -428,6 +429,7 @@ class FoundryGroupViewFragment : DialogFragment() {
             shape = CARD_SHAPE,
             color = MaterialTheme.colorScheme.surfaceBright,
             shadowElevation = 4.dp,
+            border = if (SERIES_COLOURS) BorderStroke(SERIES_BORDER, SERIES_MEDIA_FRAME) else null,
         ) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(MEDIA_FRAME),
@@ -938,6 +940,37 @@ private fun Overlay(
     }
 }
 
+/**
+ * Each series of tiles framed in a colour of its own, like a teacher's pens on a blackboard (owner, 2026-12-10: "to help
+ * me visualise, put all borders for all different series of tiles in different colours"): the U row's pages orange,
+ * U0's frame green, its pictures blue and its videos pink, the L row's AI answers yellow. A way to see the structure
+ * while the design is worked out; false turns it off.
+ */
+private const val SERIES_COLOURS = true
+private val SERIES_BORDER = 2.5.dp
+private val SERIES_PAGES = Color(0xFFFF9F1C)
+private val SERIES_MEDIA_FRAME = Color(0xFF3DDC84)
+private val SERIES_PICTURES = Color(0xFF4FC3F7)
+private val SERIES_VIDEOS = Color(0xFFFF4F9A)
+private val SERIES_AI = Color(0xFFFFD60A)
+
+/** [window]'s series colour (see [SERIES_COLOURS]), or null. */
+private fun seriesColour(window: FoundryWindow?): Color? {
+    if (!SERIES_COLOURS || window == null) return null
+    return when (window.role) {
+        FoundryWindow.Role.AI_MODE, FoundryWindow.Role.CLAUDE, FoundryWindow.Role.CHATGPT -> SERIES_AI
+        FoundryWindow.Role.MEDIA -> SERIES_MEDIA_FRAME
+        FoundryWindow.Role.SOURCE ->
+            when {
+                window.panel -> SERIES_PAGES
+                window.kind == FoundrySource.Kind.IMAGE -> SERIES_PICTURES
+                window.kind == FoundrySource.Kind.VIDEO -> SERIES_VIDEOS
+                else -> SERIES_PAGES
+            }
+        FoundryWindow.Role.GOOGLE, FoundryWindow.Role.TAB -> SERIES_PAGES
+    }
+}
+
 /** How long the panel takes to open or close. */
 private const val PANEL_ANIMATION_MS = 260
 
@@ -977,6 +1010,7 @@ private fun WindowCard(
         shape = CARD_SHAPE,
         color = MaterialTheme.colorScheme.surfaceBright,
         shadowElevation = 4.dp,
+        border = seriesColour(window)?.let { BorderStroke(SERIES_BORDER, it) },
     ) {
         // No header (owner, 2026-12-05): the page fills the window, with the site's icon small in its corner. Tap
         // opens the page; a long press gives Open, Reload and Close.
