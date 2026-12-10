@@ -409,8 +409,13 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
 - **Open** releases every page view first, selects the tab and goes to the browser (a Page). **Back from that Page
   returns to the Group view** (patch 0009, `FoundryResults.backToGroup`). The address bar's back swipe still goes back
   within the page.
-- **Rows (owner, 2026-12-01):** both rows snap one window per swipe, with no peeks at the edges; page dots under each
-  row (lit = on screen). A search opens on U1/U2 (U0 one swipe back) and **L0, the AI answer**. Every group reopens
+- **Rows (owner, 2026-12-01):** both rows snap one window per swipe, with no peeks at the edges; page dots for each
+  row (lit = on screen). **Edge to edge (owner, 2026-12-10):** windows run to the panel's edges and to the bottom (4 dp
+  gaps), and the dots, the progress line and the search box lie over the windows as small dark pills: the U row's dots
+  in its top-right corner (centred, they covered the site icon of the window right of the middle), U0's rows' dots on
+  their windows' bottom edges (a video's caption leaves room for them), the L row's above the search box, which floats
+  over L0's bottom; the progress line on L0's top edge. A row with one window shows no dots. Each series of windows is
+  framed in its own colour for now (`SERIES_COLOURS`: pages orange, U0 green, pictures blue, videos pink, AIs yellow). A search opens on U1/U2 (U0 one swipe back) and **L0, the AI answer**. Every group reopens
   where it was left, also after a restart (`foundry-group-positions.json`, `FoundrySearchGroups.position`).
 - **Reader mode in windows (decided by Founder, 2026-12-01):** our own built-in extension, not Fenix's ReaderView
   feature (that one only drives the selected tab through its own toolbar flow). `reader.js` plus Mozilla's

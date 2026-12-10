@@ -63,6 +63,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -449,13 +450,13 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 outer?.areas?.remove(dotsArea)
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Box(modifier = Modifier.weight(1f)) {
                             WindowRow(
                                 state = state,
                                 pageSize = PageSize.Fill,
                                 modifier =
                                     Modifier
-                                        .weight(1f)
+                                        .fillMaxSize()
                                         .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
                                 edge = 0.dp,
                             ) { i ->
@@ -464,7 +465,12 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 val loads = i != 0 || (moved.value && state.currentPage == 0)
                                 Window(windows[i], isShown && i in shown && loads, query, Modifier.fillMaxSize(), onTap = open)
                             }
-                            RowDots(state = state, count = windows.size, shown = shown) { outer?.areas?.set(dotsArea, it) }
+                            RowDots(
+                                state = state,
+                                count = windows.size,
+                                shown = shown,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
+                            ) { outer?.areas?.set(dotsArea, it) }
                         }
                     }
                 }
@@ -567,7 +573,7 @@ private const val MAX_LOWER_HEIGHT_FRACTION = 0.42f
 /** Height over width of a lower-row window: landscape, close to a video's shape. */
 private const val LOWER_ASPECT = 0.75f
 
-private val GAP = 10.dp
+private val GAP = 4.dp
 
 /**
  * Space from the panel's edge to a row's windows. It equals the gap between windows, so the neighbouring windows sit
@@ -578,8 +584,21 @@ private val EDGE = GAP
 /** How long, from the start of a search, U0u0 and U0l0 wait for U0u1 and U0l1 to load first. */
 
 /** U0's frame around its images and videos, and the space between them: where a swipe moves the U row. */
-private val MEDIA_FRAME = 10.dp
-private val CARD_SHAPE = RoundedCornerShape(16.dp)
+private val MEDIA_FRAME = 4.dp
+private val CARD_SHAPE = RoundedCornerShape(14.dp)
+
+/**
+ * Windows run from edge to edge and to the bottom (owner, 2026-12-10: "extend the boundaries to as much as we can"),
+ * with the rows' dots, the search's progress and the search box laid over them instead of on rows of their own.
+ * This much of L0's bottom lies under the search box.
+ */
+private val SEARCH_OVER_L0 = 72.dp
+
+/** How far the dots and the progress line sit inside a row's edge. */
+private val DOTS_INSET = 6.dp
+
+/** Behind the dots and the progress line laid over windows: dark enough to read on any page. */
+private val OVER_PAGE_SCRIM = Color(0x99000000)
 
 @Composable
 private fun GroupView(
@@ -614,60 +633,94 @@ private fun GroupView(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            val upperWidth = (maxWidth - EDGE * 2 - GAP) / 2
-            val lowerHeight = minOf((maxWidth - EDGE * 2) * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
-            Column(modifier = Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(GAP)) {
-                val upperShown by mostlyVisible(upper)
-                // U1's own view shows both rows as landscape windows, like the lower row (owner, 2026-12-06).
+    // Rows run from edge to edge and to the bottom; their dots, the search's progress and the search box lie over the
+    // windows (owner, 2026-12-10). The U row's dots sit in its top-right corner, so they never meet the dots U0's own
+    // rows have at their bottoms; the L row's sit at its bottom, above the search box.
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val upperWidth = (maxWidth - EDGE * 2 - GAP) / 2
+        val landscape = minOf((maxWidth - EDGE * 2) * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
+        val hasLower = rows.lower.isNotEmpty()
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+            val upperShown by mostlyVisible(upper)
+            // U1's own view shows both rows as landscape windows, like the lower row (owner, 2026-12-06).
+            Box(modifier = if (landscapeUpper) Modifier.height(landscape) else Modifier.weight(1f)) {
                 WindowRow(
                     state = upper,
                     pageSize = if (landscapeUpper) PageSize.Fill else PageSize.Fixed(upperWidth),
-                    modifier = if (landscapeUpper) Modifier.height(lowerHeight) else Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                 ) { i ->
                     window(rows.upper[i], i in upperShown, Modifier.fillMaxSize())
                 }
-                RowDots(state = upper, count = rows.upper.size, shown = upperShown)
-                if (rows.lower.isNotEmpty()) {
-                    val lowerShown by mostlyVisible(lower)
-                    WindowRow(
-                        state = lower,
-                        pageSize = PageSize.Fill,
-                        modifier = Modifier.height(lowerHeight),
-                    ) { i ->
+                // In the row's top-right corner, like a gallery's page count: centred, the dots covered the site icon in
+                // the corner of whichever window sat right of the middle.
+                RowDots(
+                    state = upper,
+                    count = rows.upper.size,
+                    shown = upperShown,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = DOTS_INSET, end = EDGE + DOTS_INSET),
+                )
+            }
+            if (hasLower) {
+                val lowerShown by mostlyVisible(lower)
+                Box(modifier = if (landscapeUpper) Modifier.weight(1f) else Modifier.height(landscape + SEARCH_OVER_L0)) {
+                    WindowRow(state = lower, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { i ->
                         window(rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
-                    RowDots(
-                        state = lower,
-                        count = rows.lower.size,
-                        shown = lowerShown,
-                        // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
-                        tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
-                        tint = CLAUDE_ORANGE,
-                    )
+                    if (status != null) {
+                        StatusLine(status, Modifier.align(Alignment.TopCenter).padding(top = DOTS_INSET))
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        RowDots(
+                            state = lower,
+                            count = rows.lower.size,
+                            shown = lowerShown,
+                            // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
+                            tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
+                            tint = CLAUDE_ORANGE,
+                        )
+                        SearchBar(query = query, onSubmit = onSubmit)
+                    }
                 }
             }
         }
-        if (status != null) {
-            Text(
-                text = status,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (!hasLower) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (status != null) StatusLine(status, Modifier)
+                SearchBar(query = query, onSubmit = onSubmit)
+            }
         }
-        SearchBar(query = query, onSubmit = onSubmit)
     }
 }
 
+/** What the search is doing ("Reading Google's AI answer… 7 sources so far"), laid over the windows. */
+@Composable
+private fun StatusLine(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        modifier =
+            modifier
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(50))
+                .background(OVER_PAGE_SCRIM)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
 /**
- * One small dot per window in a row, like the home screen's page dots; the dots of the windows on screen are lit.
- * Placed under the row (owner, 2026-12-01). Tapping a dot jumps the row to that window, and sliding a finger along the
- * dots scrubs through the row (owner, 2026-12-06). The touch strip is taller than the dots so they are easy to hit.
+ * One small dot per window in a row, like the home screen's page dots; the dots of the windows on screen are lit. A
+ * small dark pill laid over the row's windows (owner, 2026-12-10; under the row before), shown only when the row has
+ * more than one window. Tapping a dot jumps the row to that window, and sliding a finger along the dots scrubs through
+ * the row (owner, 2026-12-06). Only the pill takes touches.
  */
 @Composable
 private fun RowDots(
@@ -676,10 +729,11 @@ private fun RowDots(
     shown: Set<Int>,
     tinted: Int = -1,
     tint: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
     /** Told where the dots take touches, on screen (U0 leaves swipes there to its own rows). */
     area: ((Rect) -> Unit)? = null,
 ) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
+    if (count <= 1) return
     val scope = rememberCoroutineScope()
     val slot = with(LocalDensity.current) { (DOT_SIZE + DOT_GAP).toPx() }
     val gap = with(LocalDensity.current) { DOT_GAP.toPx() }
@@ -688,36 +742,31 @@ private fun RowDots(
         val start = (width - (count * slot - gap)) / 2
         return ((x - start) / slot).toInt().coerceIn(0, count - 1)
     }
-    // Only the dots (and a little beyond the end ones) take touches; the rest of the line is left to what is under
-    // it, so U0's frame and the rows can be grabbed beside the dots (owner, 2026-12-09).
-    Box(
-        modifier = Modifier.fillMaxWidth().height(DOT_TOUCH_HEIGHT).offset(y = -GAP / 2),
-        contentAlignment = Alignment.Center,
+    Row(
+        modifier =
+            modifier
+                .height(DOT_TOUCH_HEIGHT)
+                .clip(RoundedCornerShape(50))
+                .background(OVER_PAGE_SCRIM)
+                .onGloballyPositioned { area?.invoke(it.boundsInRoot()) }
+                .pointerInput(count, state) {
+                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
+                }
+                .pointerInput(count, state) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val i = indexAt(change.position.x, size.width)
+                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                    }
+                }
+                .padding(horizontal = DOT_END),
+        horizontalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxHeight()
-                    .onGloballyPositioned { area?.invoke(it.boundsInRoot()) }
-                    .pointerInput(count, state) {
-                        detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
-                    }
-                    .pointerInput(count, state) {
-                        detectHorizontalDragGestures { change, _ ->
-                            change.consume()
-                            val i = indexAt(change.position.x, size.width)
-                            if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
-                        }
-                    }
-                    .padding(horizontal = DOT_END),
-            horizontalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            repeat(count) { i ->
-                val lit = if (i == tinted) tint else onSurface
-                val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
-                Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
-            }
+        repeat(count) { i ->
+            val lit = if (i == tinted) tint else Color.White
+            val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
+            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
         }
     }
 }
@@ -728,13 +777,13 @@ private val DOT_GAP = 10.dp
 /** Height of the strip that takes taps and slides on the dots. */
 private val DOT_TOUCH_HEIGHT = 20.dp
 
-/** How far past the end dots a touch still counts as on the dots. */
-private val DOT_END = 12.dp
+/** How far past the end dots a touch still counts as on the dots: the pill's ends. */
+private val DOT_END = 10.dp
 
 private val DOT_SIZE = 6.dp
 
 /** How strongly the dots of windows that are off screen show. */
-private const val DIM_DOT_ALPHA = 0.25f
+private const val DIM_DOT_ALPHA = 0.35f
 
 /**
  * Keeps a row on its [opening] window while its windows change underneath, until the person moves the row.
@@ -931,11 +980,11 @@ private fun Overlay(
                     }
                     // Taps inside the panel that nothing else takes must not close it.
                     .clickable(interactionSource = null, indication = null, onClick = {}),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(18.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             shadowElevation = 8.dp,
         ) {
-            Box(modifier = Modifier.padding(top = 8.dp)) { panel() }
+            Box(modifier = Modifier.padding(top = 4.dp)) { panel() }
         }
     }
 }
@@ -980,8 +1029,8 @@ private const val BACK_SHRINK = 0.1f
 /** The panel's size when it starts opening or finishes closing, as a share of its full size. */
 private const val PANEL_START_SCALE = 0.86f
 
-/** How much of Overview shows around the Group view's panel: enough to see it and tap it, little enough to keep room. */
-private val PANEL_MARGIN = 12.dp
+/** How much of Overview shows beside and below the Group view's panel: little, so the windows get the room. */
+private val PANEL_MARGIN = 4.dp
 
 /** The dimmed strip above the panel, the easiest place to tap to close it. */
 private val PANEL_TOP_MARGIN = 40.dp
@@ -1018,8 +1067,8 @@ private fun WindowCard(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .then(
                         if (tabId == null) {
@@ -1079,7 +1128,8 @@ private fun WindowCard(
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .background(Color.Black.copy(alpha = 0.6f))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            // Room under the words for the row's dots, which lie over the window's bottom edge.
+                            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp + DOT_TOUCH_HEIGHT + DOTS_INSET),
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
@@ -1505,11 +1555,18 @@ private fun SearchBar(query: String, onSubmit: (String) -> Unit) {
             text = text.copy(selection = TextRange(0, text.text.length))
         }
     }
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+        // Over L0's page (owner, 2026-12-10), so it has a ground of its own.
+        val ground = MaterialTheme.colorScheme.surfaceContainerHigh
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
             modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+            colors =
+                OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = ground,
+                    unfocusedContainerColor = ground,
+                ),
             singleLine = true,
             // Plain tab groups have no search of their own, so say what the box does.
             placeholder = { Text(text = "Search for something new") },
