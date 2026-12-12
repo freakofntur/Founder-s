@@ -127,7 +127,10 @@ class FoundryRowDrag(
 /**
  * Holds a window's live page. Touches on a page view go straight to it, so Compose never sees them; this frame
  * watches them first:
- * - once a drag is clearly sideways, it cancels the page's touch and moves the row instead;
+ * - the page hears of a touch only once the finger moves: a press that stays put (a tap or a long press) is the
+ *   window's alone, so the page never selects a word or opens its own menu under Foundry's (the handles stayed after
+ *   the menu closed, critique F5, 2026-12-10; the page's long press could win the race on a busy phone);
+ * - once a drag is clearly sideways, it moves the row instead of the page;
  * - in a row that turns up and down ([FoundryRowDrag.vertical]), a sideways drag moves the row that row sits in, and
  *   an up-and-down drag turns the window's own row: the page doesn't scroll there (owner, 2026-12-10);
  * - a tap never reaches the page (no links or buttons in the Group view, owner 2026-12-05): it calls [onTap], which
@@ -153,6 +156,9 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
     private var longPressed = false
     private var tracker: VelocityTracker? = null
 
+    /** The finger's press, kept from the page until the touch turns out to be the page's (a scroll). */
+    private var held: MotionEvent? = null
+
     private val longPress =
         Runnable {
             if (!moved) {
@@ -162,12 +168,23 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
             }
         }
 
-    /** Ends the page's own touch without a tap or a long press reaching it. */
+    /** Ends the page's own touch without a tap or a long press reaching it (if it has heard of the touch at all). */
     private fun cancelPageTouch() {
+        if (held != null) return
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
+    }
+
+    /** Passes [event] to the page, after the press it hasn't heard of yet. */
+    private fun pageGets(event: MotionEvent): Boolean {
+        held?.let { down ->
+            held = null
+            super.dispatchTouchEvent(down)
+            down.recycle()
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod")
@@ -185,6 +202,20 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain().apply { addMovement(event) }
                 postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                held?.recycle()
+                held = MotionEvent.obtain(event)
+                // The page view claimed each touch as it began, so this frame heard the moves before the rows around
+                // it; it claims the touch itself now that the page hears of it only later.
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // A second finger (pinching): the page's, unless a row is already moving.
+                if (moving != null || longPressed) return true
+                removeCallbacks(longPress)
+                moved = true
+                decided = true
+                return pageGets(event)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (longPressed) return true
@@ -209,13 +240,15 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                         decided = true
                         if (!target.begin(this)) {
                             // The row's own gesture already moves it.
-                            return super.dispatchTouchEvent(event)
+                            return pageGets(event)
                         }
                         moving = target
                         alongY = upDown
-                        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-                        super.dispatchTouchEvent(cancel)
-                        cancel.recycle()
+                        if (held == null) {
+                            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                            super.dispatchTouchEvent(cancel)
+                            cancel.recycle()
+                        }
                         // Count the way the finger has already come: on a busy phone the moves arrive in big batches,
                         // and the whole swipe could otherwise be lost to the decision.
                         target.drag(this, if (alongY) dy else dx)
@@ -232,6 +265,9 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     last = now
                     return true
                 }
+                // Until the finger has really moved, the touch may still be a tap or a long press: not the page's.
+                if (!moved) return true
+                return pageGets(event)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
@@ -244,15 +280,23 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 }
                 tracker?.recycle()
                 tracker = null
+                val pageHeard = held == null
+                held?.recycle()
+                held = null
+                if (!pageHeard) parent?.requestDisallowInterceptTouchEvent(false)
                 if (row != null || longPressed) return true
                 // On a busy phone the moves can arrive only with the lift, so also check where the finger lifted.
                 val liftedAway = abs(event.x - downX) > slop || abs(event.y - downY) > slop
                 if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !liftedAway) {
-                    cancelPageTouch()
+                    if (pageHeard) cancelPageTouch()
                     onTap?.invoke()
                     return true
                 }
+                // The page never heard of this touch: nothing to end there.
+                if (!pageHeard) return true
             }
+            // Anything else of a touch the page hasn't heard of stays away from it too.
+            else -> if (held != null) return true
         }
         return super.dispatchTouchEvent(event)
     }

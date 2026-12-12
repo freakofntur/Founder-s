@@ -601,6 +601,11 @@ Oldest first.
   in private mode; switch back with the mask button.
 - **Two handlers, one swipe:** over a live page both the row's Compose gesture and `SidewaysSwipeFrame` see a
   sideways swipe. `FoundryRowDrag` takes one owner per swipe; without that the row moved twice as far or snapped back.
+- **Pages never see a still press (2026-12-12):** `SidewaysSwipeFrame` keeps the finger-down from the page until the
+  finger moves, then passes it on with the move. A tap or long press on a window never reaches the page: Gecko's own
+  long press selected a word under Foundry's menu (critique F5), as the frame's cancel could arrive after it. The frame
+  claims the touch itself on finger-down (`requestDisallowInterceptTouchEvent`), as the page view used to; without
+  that, up-and-down drags on U0 stopped turning its rows.
 - **Testing on the emulator:** it is slow, so adb taps and swipes can land on a screen that hasn't appeared yet (a
   swipe in Overview dragged tabs into a new group; a tap may have hit "Close all tabs"). Screenshot before every
   gesture, use swipes of 800 ms, and wait for the keyboard (`dumpsys input_method | grep mInputShown=true`) before
