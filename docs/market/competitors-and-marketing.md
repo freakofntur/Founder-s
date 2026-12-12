@@ -1,5 +1,9 @@
 # Foundry: market and marketing (2026-11-25)
 
+> **Superseded 2026-12-13:** the current version is the Notion page "Competitor analysis & market research"
+> (https://app.notion.com/p/434797e8c206817491dbed449c3e1275), with a Competitors table that counts clicks from search
+> to answer and to a source page. This file is kept as the older background.
+
 Written by Founder (acting as marketing lead) for the owner. Research date: 25 November 2026. Sources are linked
 inline; where only one report supports a claim, it says so.
 
