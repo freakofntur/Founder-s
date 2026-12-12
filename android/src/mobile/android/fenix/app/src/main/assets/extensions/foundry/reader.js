@@ -1166,10 +1166,27 @@
       border-radius: 8px !important; padding: 6px 4px !important; }
   `;
 
-  /** The element at the top of the window and how far into it ({el, ratio}); null at the very top. */
+  /**
+   * The line at the top of the window: the text node there and the character in it ({el, ratio, node, offset}), so the
+   * page opens on that very line. A box (the reading view's title strip, a wrapper, a part the page hides) moved or
+   * vanished when the look changed and the page opened far from the line (owner, 2026-12-13: "at the bottom").
+   * Null at the very top.
+   */
   function elementAt() {
     if (window.scrollY < 20) {
       return null;
+    }
+    for (const y of [4, 24, 48, 80, 120]) {
+      for (const x of [0.5, 0.3, 0.7]) {
+        const caret = document.caretPositionFromPoint?.(window.innerWidth * x, y);
+        const node = caret?.offsetNode;
+        const block = node?.nodeType === Node.TEXT_NODE && node.parentElement?.closest(BLOCKS);
+        if (block && !block.closest("foundry-head") && node.data.trim().length >= 10) {
+          const rect = block.getBoundingClientRect();
+          const ratio = rect.height > 0 ? Math.min(Math.max(-rect.top / rect.height, 0), 1) : 0;
+          return { el: block, ratio, node, offset: caret.offset };
+        }
+      }
     }
     for (const x of [0.5, 0.3, 0.7]) {
       for (const y of [2, 30, 60, 100]) {
@@ -1186,10 +1203,35 @@
     return null;
   }
 
+  /**
+   * How much of the window's top the page's own bar covers (a header that stays put as the page scrolls, like
+   * Reddit's), so the line lands just below it instead of hidden under it.
+   */
+  function barHeight() {
+    for (let el = document.elementFromPoint(window.innerWidth / 2, 2); el && el !== document.body; el = el.parentElement) {
+      const position = getComputedStyle(el).position;
+      if (position === "fixed" || position === "sticky") {
+        const bottom = el.getBoundingClientRect().bottom;
+        return bottom > 0 && bottom < window.innerHeight * 0.4 ? bottom : 0;
+      }
+    }
+    return 0;
+  }
+
   /** Scrolls [at]'s element back to the top; if this look hides it, the next element that shows. */
   function goToElement(at) {
     if (!at || !at.el.isConnected) {
       return;
+    }
+    if (at.node?.isConnected) {
+      const range = document.createRange();
+      range.setStart(at.node, Math.min(at.offset, at.node.length));
+      range.setEnd(at.node, Math.min(at.offset + 1, at.node.length));
+      const line = range.getClientRects()[0];
+      if (line && line.height > 0) {
+        window.scrollTo(0, window.scrollY + line.top - 4 - barHeight());
+        return;
+      }
     }
     let el = at.el;
     let ratio = at.ratio;
@@ -1390,11 +1432,40 @@
       goToElement(at);
       pageElement = at;
       pageSeen = true;
-      // The window may still be growing to full size: put the same line back at the top once it has.
-      const again = () => goToElement(at);
-      window.addEventListener("resize", again);
-      setTimeout(() => window.removeEventListener("resize", again), 1500);
+      holdLine(() => goToElement(at));
     }
+  }
+
+  /** How long a just-opened page keeps the reading view's line at the top while it settles. */
+  const HOLD_MS = 4000;
+
+  /**
+   * Keeps the line at the top while the window grows to full size and the page fills in above it (pictures, players,
+   * Reddit's media box pushed the line to the bottom of the screen, 2026-12-13), until the person touches the page.
+   * Safari's way: the page under the reading view is the same page, and the line stays put when it shows.
+   */
+  function holdLine(goBack) {
+    let frame = 0;
+    const again = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(goBack);
+    };
+    const grows = new ResizeObserver(again);
+    grows.observe(document.documentElement);
+    if (document.body) {
+      grows.observe(document.body);
+    }
+    window.addEventListener("resize", again);
+    const stop = () => {
+      grows.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", again);
+      window.removeEventListener("touchstart", stop, true);
+      window.removeEventListener("wheel", stop, true);
+    };
+    window.addEventListener("touchstart", stop, { capture: true, passive: true });
+    window.addEventListener("wheel", stop, { capture: true, passive: true });
+    setTimeout(stop, HOLD_MS);
   }
 
   let curtain = null;
@@ -1446,10 +1517,7 @@
     lastReaderAnchor = null;
     if (anchor) {
       goToPageAnchor(anchor);
-      // The window may still be growing to full size: put the same line back at the top once it has.
-      const again = () => goToPageAnchor(anchor);
-      window.addEventListener("resize", again);
-      setTimeout(() => window.removeEventListener("resize", again), 1500);
+      holdLine(() => goToPageAnchor(anchor));
     }
   }
 
