@@ -381,6 +381,8 @@ The direction is decided after 12 dp of movement (`DECIDE_DP`):
 - The toolbar is at the bottom by default.
 - The toolbar is 84 dp tall with a 60 dp pill, so its top is roughly level with the keyboard's space bar.
 - Foundry name and logo: a white F on a blue rounded square.
+- No sponsored shortcuts on the home screen (`patches/0010`: `showContileFeature` defaults to off, 2026-12-12; the
+  critique's F8: an ad tile costs a builder's trust, and it skips Contile's fetch at start). The toggle still works.
 
 ## Group view (search results as a tab group)
 
@@ -430,6 +432,8 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   window aid; full screen, the real page works fine and keeps its menus, comments and logins). Cost: Readability is
   parsed on every page load (~90 KB of script); measure on the phone. The cover is sized to the visual viewport, not
   `inset: 0` (pages wider than the window, like cdc.gov, cut it off).
+- **L0 is just the answer (2026-12-12):** its reading view has no title (the search is in the search box over it)
+  and no "Google AI answer" line (Google's icon marks it); 34 px on top leave room for the status pill.
 - **L0 scrolls to the answer:** in the short L0 window Google's header and "Ask anything" bar hide the answer, so
   `aimode.js` scrolls just past the question bubble once the answer is in (once per load, not if already scrolled).
 - **One group system: Fenix's native tab groups (decided by Founder, 2026-11-28).** Fenix already has full tab groups
