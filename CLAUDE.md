@@ -414,7 +414,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   gaps), and the dots, the progress line and the search box lie over the windows as small dark pills: the U row's dots
   in its top-right corner (centred, they covered the site icon of the window right of the middle), U0's rows' dots on
   their windows' bottom edges (a video's caption leaves room for them), the L row's above the search box, which floats
-  over L0's bottom; the progress line on L0's top edge. A row with one window shows no dots. Each series of windows is
+  over L0's bottom; the progress line on L0's top edge. A row with one window shows no dots. U0's rows turn up and
+  down in the Group view (`UpDownRow`, `FoundryRowDrag.vertical`; `SidewaysSwipeFrame` sends a page's sideways drags
+  to the U row and its up-and-down drags to the window's own row, so pages there don't scroll), dots down the right
+  edge (`VerticalDots`); U0's own view keeps them sideways. Each series of windows is
   framed in its own colour for now (`SERIES_COLOURS`: pages orange, U0 green, pictures blue, videos pink, AIs yellow). A search opens on U1/U2 (U0 one swipe back) and **L0, the AI answer**. Every group reopens
   where it was left, also after a restart (`foundry-group-positions.json`, `FoundrySearchGroups.position`).
 - **Reader mode in windows (decided by Founder, 2026-12-01):** our own built-in extension, not Fenix's ReaderView
@@ -556,6 +559,12 @@ Oldest first.
     with rounded corners, shadows and spacing.
 15. **Group view is a panel over Overview (2026-11-20),** like Chrome's tab groups: Overview stays visible, dimmed,
     around it; tapping outside closes it. No group header (it wasted space).
+16. **Edge to edge (2026-12-10, owner's sketch):** windows extend as far as they can; the rows' dots and the search
+    box lie over the windows instead of outside them.
+17. **U0 turns up and down (2026-12-12):** in the Group view U0's pictures and videos are rows that turn up and down,
+    their dots down a vertical line on the right edge, so a sideways swipe anywhere on U0 moves the U row (no more
+    mis-swipes towards U-1). U0x0 can't be scrolled there; in U0's own view the rows and dots stay sideways, where
+    U0x0 (above all U0u0, Google Images' reading view) can be scrolled.
 
 ## Lessons (bugs we have hit)
 

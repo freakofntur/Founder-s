@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Moves one row of the Group view by a sideways drag. Used both by the row itself and by [SidewaysSwipeFrame] around
- * each live page.
+ * Moves one row of the Group view by a drag along it: sideways, or up and down for a [vertical] row. Used both by the
+ * row itself and by [SidewaysSwipeFrame] around each live page.
  *
  * Each swipe turns the row by exactly one window (owner, 2026-12-01): past half a window, or with a clear flick.
  *
@@ -29,7 +29,12 @@ class FoundryRowDrag(
     private val scope: CoroutineScope,
     private val flingPxPerS: Float,
     /** The row this row sits in (U0's images and videos sit in the U row), or null. */
-    private val parent: FoundryRowDrag? = null,
+    val parent: FoundryRowDrag? = null,
+    /**
+     * A row that turns up and down (U0's pictures and videos in the Group view, owner 2026-12-10): sideways swipes on
+     * it move [parent] instead, so a swipe on U0 never has two meanings.
+     */
+    val vertical: Boolean = false,
 ) {
     private var start = 0
     private var settling: Job? = null
@@ -74,8 +79,9 @@ class FoundryRowDrag(
     }
 
     /**
-     * The finger moved [dx] pixels sideways. On the first window, a swipe further back, or on the last, a swipe further
-     * on, moves the row this one sits in instead (owner, 2026-12-09: on U0's last dot, swiping on moves the U row).
+     * The finger moved [dx] pixels along the row. In a sideways row, on the first window, a swipe further back, or on the
+     * last, a swipe further on, moves the row this one sits in instead (owner, 2026-12-09: on U0's last dot, swiping on
+     * moves the U row). An up-and-down row just stops at its ends.
      */
     fun drag(who: Any, dx: Float) {
         if (owner !== who) return
@@ -84,12 +90,12 @@ class FoundryRowDrag(
             val atFirst = state.currentPage == 0 && state.currentPageOffsetFraction <= 0f
             val atLast = state.currentPage == state.pageCount - 1 && state.currentPageOffsetFraction >= 0f
             val outward = (dx > 0 && atFirst) || (dx < 0 && atLast)
-            handedOff = outward && parent?.begin(who) == true
+            handedOff = !vertical && outward && parent?.begin(who) == true
         }
         if (handedOff) parent?.drag(who, dx) else state.dispatchRawDelta(-dx)
     }
 
-    /** The finger lifted, moving sideways at [velocity] pixels per second. */
+    /** The finger lifted, moving along the row at [velocity] pixels per second. */
     fun end(who: Any, velocity: Float) {
         if (owner !== who) return
         owner = null
@@ -122,10 +128,12 @@ class FoundryRowDrag(
  * Holds a window's live page. Touches on a page view go straight to it, so Compose never sees them; this frame
  * watches them first:
  * - once a drag is clearly sideways, it cancels the page's touch and moves the row instead;
+ * - in a row that turns up and down ([FoundryRowDrag.vertical]), a sideways drag moves the row that row sits in, and
+ *   an up-and-down drag turns the window's own row: the page doesn't scroll there (owner, 2026-12-10);
  * - a tap never reaches the page (no links or buttons in the Group view, owner 2026-12-05): it calls [onTap], which
  *   opens the page;
  * - a long press calls [onLongPress] instead of the page's own menu.
- * The page only ever gets up and down scrolling.
+ * Elsewhere the page only ever gets up and down scrolling.
  */
 @SuppressLint("ViewConstructor")
 class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : FrameLayout(context) {
@@ -135,9 +143,12 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
-    private var lastX = 0f
+    private var last = 0f
     private var decided = false
-    private var sideways = false
+
+    /** The row this drag moves, once decided, and whether along y. */
+    private var moving: FoundryRowDrag? = null
+    private var alongY = false
     private var moved = false
     private var longPressed = false
     private var tracker: VelocityTracker? = null
@@ -168,7 +179,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 downX = event.x
                 downY = event.y
                 decided = false
-                sideways = false
+                moving = null
                 moved = false
                 longPressed = false
                 tracker?.recycle()
@@ -185,43 +196,55 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     removeCallbacks(longPress)
                 }
                 if (!decided && drag != null) {
-                    if (abs(dx) > slop && abs(dx) > abs(dy) * FoundryRowDrag.SIDEWAYS_RATIO) {
+                    val ratio = FoundryRowDrag.SIDEWAYS_RATIO
+                    val sideways = abs(dx) > slop && abs(dx) > abs(dy) * ratio
+                    val upDown = drag.vertical && abs(dy) > slop && abs(dy) > abs(dx) * ratio
+                    val target =
+                        when {
+                            sideways -> if (drag.vertical) drag.parent else drag
+                            upDown -> drag
+                            else -> null
+                        }
+                    if (target != null) {
                         decided = true
-                        if (!drag.begin(this)) {
+                        if (!target.begin(this)) {
                             // The row's own gesture already moves it.
                             return super.dispatchTouchEvent(event)
                         }
-                        sideways = true
+                        moving = target
+                        alongY = upDown
                         val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                         super.dispatchTouchEvent(cancel)
                         cancel.recycle()
                         // Count the way the finger has already come: on a busy phone the moves arrive in big batches,
                         // and the whole swipe could otherwise be lost to the decision.
-                        drag.drag(this, dx)
-                        lastX = event.x
+                        target.drag(this, if (alongY) dy else dx)
+                        last = if (alongY) event.y else event.x
                         return true
-                    } else if (abs(dy) > slop) {
+                    } else if (!drag.vertical && abs(dy) > slop) {
+                        // Up and down: the page scrolls.
                         decided = true
                     }
                 }
-                if (sideways) {
-                    drag?.drag(this, event.x - lastX)
-                    lastX = event.x
+                moving?.let { row ->
+                    val now = if (alongY) event.y else event.x
+                    row.drag(this, now - last)
+                    last = now
                     return true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
-                val wasSideways = sideways
-                sideways = false
-                if (wasSideways) {
+                val row = moving
+                moving = null
+                if (row != null) {
                     tracker?.addMovement(event)
                     tracker?.computeCurrentVelocity(MS_PER_S)
-                    drag?.end(this, tracker?.xVelocity ?: 0f)
+                    row.end(this, (if (alongY) tracker?.yVelocity else tracker?.xVelocity) ?: 0f)
                 }
                 tracker?.recycle()
                 tracker = null
-                if (wasSideways || longPressed) return true
+                if (row != null || longPressed) return true
                 // On a busy phone the moves can arrive only with the lift, so also check where the finger lifted.
                 val liftedAway = abs(event.x - downX) > slop || abs(event.y - downY) > slop
                 if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !liftedAway) {
