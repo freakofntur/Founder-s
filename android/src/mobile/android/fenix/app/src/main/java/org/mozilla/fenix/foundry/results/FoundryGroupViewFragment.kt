@@ -94,7 +94,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -103,9 +102,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
@@ -397,9 +393,9 @@ class FoundryGroupViewFragment : DialogFragment() {
     }
 
     /**
-     * U0: the search's images (above) and videos (below) as two small rows of their own, each with its dots. A swipe
-     * that starts on them moves only that inner row; swipes elsewhere move the whole U row (owner, 2026-12-06). Both
-     * open on the answer's first image and video (U0u1, U0l1); Google Images and YouTube's search are one swipe back.
+     * U0: the search's pictures (above) and videos (below) as two small rows of their own that turn up and down, each
+     * with its dots down the right edge; a sideways swipe anywhere on U0 moves the U row (owner, 2026-12-10). Both open
+     * on the first picture and video found (U0u1, U0l1); Google's picture and video searches are one swipe back.
      */
     @Composable
     private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
@@ -719,8 +715,6 @@ private fun RowDots(
     /** Dots down a line, for a row that turns up and down (U0's pictures and videos). */
     vertical: Boolean = false,
     modifier: Modifier = Modifier,
-    /** Told where the dots take touches, on screen (U0 leaves swipes there to its own rows). */
-    area: ((Rect) -> Unit)? = null,
 ) {
     if (count <= 1) return
     if (vertical) {
@@ -741,7 +735,6 @@ private fun RowDots(
                 .height(DOT_TOUCH_HEIGHT)
                 .clip(RoundedCornerShape(50))
                 .background(OVER_PAGE_SCRIM)
-                .onGloballyPositioned { area?.invoke(it.boundsInRoot()) }
                 .pointerInput(count, state) {
                     detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
                 }
@@ -884,17 +877,13 @@ private fun WindowRow(
     // A row inside another row's window (U0's images and videos) hands swipes past its ends to that row.
     val parent = LocalRowDrag.current
     val rowDrag = remember(state, parent) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent) }
-    // Rows inside this row's windows (U0's images and videos) take the swipes that start on them.
-    val inner = remember { NestedRows() }
-    var origin by remember { mutableStateOf(Offset.Zero) }
-    CompositionLocalProvider(LocalRowDrag provides rowDrag, LocalNestedRows provides inner) {
+    CompositionLocalProvider(LocalRowDrag provides rowDrag) {
         HorizontalPager(
             state = state,
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { origin = it.positionInRoot() }
-                    .sidewaysSwipes(rowDrag) { at -> inner.contains(origin + at) },
+                    .sidewaysSwipes(rowDrag),
             contentPadding = PaddingValues(horizontal = edge),
             pageSize = pageSize,
             pageSpacing = GAP,
@@ -974,27 +963,15 @@ private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag): Modifier =
 /** The row a window sits in, so its page frame ([SidewaysSwipeFrame]) can move it. */
 private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
 
-/** Where rows sit inside a row's windows (on screen), so the outer row leaves the swipes that start there alone. */
-private class NestedRows {
-    val areas = mutableStateMapOf<Any, Rect>()
-
-    fun contains(at: Offset) = areas.values.any { it.contains(at) }
-}
-
-/** The [NestedRows] of the row a window sits in. */
-private val LocalNestedRows = compositionLocalOf<NestedRows?> { null }
-
 /**
  * Moves the row by sideways drags on the parts Compose draws (headers, ask cards, placeholders). Live pages are
  * native views whose touches Compose never sees; [SidewaysSwipeFrame] does the same job for them.
  */
-private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag, leave: (Offset) -> Boolean = { false }): Modifier =
+private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag): Modifier =
     pointerInput(rowDrag) {
         val owner = Any()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            // A swipe that starts on a row inside one of this row's windows belongs to that inner row.
-            if (leave(down.position)) return@awaitEachGesture
             rowDrag.down()
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)

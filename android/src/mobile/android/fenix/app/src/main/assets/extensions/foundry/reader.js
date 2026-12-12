@@ -561,6 +561,7 @@
               text-align: center;
               font: 15px/1.55 Roboto, "Noto Sans", sans-serif; overflow-wrap: anywhere; }
       .page * { max-width: 100%; box-sizing: border-box; }
+      .page.answer { padding-top: 34px; }
       [data-foundry-passage] { background: rgba(127, 127, 127, 0.14); border-radius: 8px; padding: 6px 4px; }
       ul, ol { padding-left: 0; list-style-position: inside; }
       pre, table { text-align: left; }
@@ -587,7 +588,14 @@
     fill(body, found.content);
     title.textContent = found.title || document.title;
     site.textContent = found.siteName || location.hostname.replace(/^www\./, "");
-    page.append(title, site, body);
+    if (AI_MODE) {
+      // L0 is just the answer (owner, 2026-12-12: less on screen): the search is in the search box under it and
+      // Google's icon marks whose answer it is. The space on top is for the status pill laid over it.
+      page.classList.add("answer");
+      page.append(body);
+    } else {
+      page.append(title, site, body);
+    }
     root.append(style, page);
     return body;
   }
