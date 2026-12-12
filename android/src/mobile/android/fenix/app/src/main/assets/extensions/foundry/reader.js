@@ -567,6 +567,11 @@
       h1 { text-align: center; font-size: 1.3em; line-height: 1.25; margin: 0.2em 0 0.3em; }
       .site { text-align: center; opacity: 0.65; font-size: 0.8em; margin-bottom: 1.2em; }
       img, video, figure, picture, svg { max-width: 100%; height: auto; display: block; margin: 12px auto; }
+      svg[data-foundry-icon] { display: inline-block; width: 1em; height: 1em; margin: 0 0.15em;
+                               vertical-align: -0.125em; }
+      details > summary { list-style: none; }
+      details > summary::-webkit-details-marker { display: none; }
+      summary { font-weight: bold; margin: 0.6em 0 0.3em; }
       figcaption { text-align: center; font-size: 0.85em; opacity: 0.75; }
       p { margin: 0 0 1em; }
       pre, table { display: block; overflow-x: auto; max-width: 100%; }
@@ -756,6 +761,42 @@
         (block && block.textContent.trim() === link.textContent.trim() ? block : link).remove();
       }
     }
+    // Pages size their icons with their own styles, which a reading view leaves behind: a 14-unit "+" drawn as SVG
+    // grew as wide as the window (Lodge's FAQ, 2026-12-12). Icons stay the size of a letter, and the open/close signs
+    // of folded questions go: every answer shows (below).
+    for (const svg of root.querySelectorAll("svg")) {
+      if (svg.parentElement?.closest("svg") || !isIcon(svg)) {
+        continue;
+      }
+      if (svg.closest('summary, button, [role="button"]')) {
+        svg.remove();
+      } else {
+        svg.setAttribute("data-foundry-icon", "");
+      }
+    }
+    // Questions the page folds away (FAQs) show their answers: no tap per question.
+    root.querySelectorAll("details").forEach(details => details.setAttribute("open", ""));
+    // A list item left empty (its picture or chip removed) would show a bullet on its own.
+    for (const item of root.querySelectorAll("li")) {
+      if (!item.textContent.trim() && !item.querySelector("img, svg, video, picture, iframe")) {
+        item.remove();
+      }
+    }
+  }
+
+  /** An SVG drawn the size of a letter or a button on its page: a small size of its own, or a small drawing. */
+  function isIcon(svg) {
+    const px = name => {
+      const value = svg.getAttribute(name);
+      return value && /^\s*[\d.]+(px)?\s*$/.test(value) ? parseFloat(value) : null;
+    };
+    const width = px("width");
+    const height = px("height");
+    if (width !== null || height !== null) {
+      return Math.max(width || 0, height || 0) <= 64;
+    }
+    const box = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+    return box.length !== 4 || box.some(isNaN) || Math.max(box[2], box[3]) <= 64;
   }
 
 
@@ -1202,6 +1243,10 @@
       if (getComputedStyle(el).display === "none") {
         el.setAttribute("data-fk-show", "");
       }
+    }
+    // Questions the page folds away (FAQs) show their answers, as in the other reading views: no tap per question.
+    for (const details of document.body.querySelectorAll("details[data-fk]:not([open])")) {
+      details.setAttribute("open", "");
     }
     removeCurtain();
     goToElement(from);
