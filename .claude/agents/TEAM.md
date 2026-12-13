@@ -25,6 +25,11 @@
   ; Claude's notes: https://app.notion.com/p/41d797e8c20681ab966eca0a9f706200 . Put your work under the "Foundry
   browser" page. Images: upload with Notion's file upload tool, or push to `docs/references/` and use the
   raw.githubusercontent.com URL.
+- **Telegram (owner, 2026-12-13):** for quick questions and short updates, text the owner in the group "FOUNDRY TEAM
+  UPDATES": `~/dev-tools/bin/team-msg "<your agent name>" "<message>"`. One or two lines, with a Notion link for
+  details; only when there's news or a decision needed, not every step. Main reads replies with
+  `~/dev-tools/bin/team-inbox` at the start of each step and passes them on. The bot token lives in
+  `~/dev-tools/secrets/` and never goes into the repo or any message.
 - Only main pushes app code. Others may push files under `docs/` (pull/rebase first). Commits end with the
   Co-Authored-By and Claude-Session lines the session gives you.
 - Plain words. The owner is new to Android. Say what is verified and what isn't.
