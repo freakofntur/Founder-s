@@ -53,7 +53,7 @@
 
   /** Words that give away a pop-up that isn't the page: cookie consent, or a push to the app. */
   const POPUP_TEXT =
-    /\b(cookies?|consent|open (in )?(the )?app|get the (full )?(app|experience)|use the app|continue in (the )?app|download (the|our) app|see (more|this \w+) in the app)\b/i;
+    /\b(cookies?|consent|open (in )?(the )?app|get the (full )?(app|experience)|use the app|continue in (the )?app|download (the|our) app|(see|watch|view) (more|this \w+) in the app)\b/i;
 
   /**
    * Whether this page is shown in a Group view window (a preview), not full screen: the window is clearly smaller

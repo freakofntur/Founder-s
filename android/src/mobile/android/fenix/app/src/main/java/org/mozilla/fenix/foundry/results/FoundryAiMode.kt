@@ -168,6 +168,7 @@ object FoundryAiMode {
         onTop: ((FoundrySource.Kind, List<FoundrySource>) -> Unit)? = null,
         onPanel: ((url: String, title: String, copy: String) -> Unit)? = null,
         onTopMissing: ((FoundrySource.Kind) -> Unit)? = null,
+        onCard: ((host: String, title: String, site: String, snippet: String, thumb: String) -> Unit)? = null,
         onSources: (List<FoundrySource>, done: Boolean) -> Unit,
     ) {
         // One listener per page: the search start and the L0 window both ask, and two listeners made every message
@@ -201,6 +202,20 @@ object FoundryAiMode {
                                     json.optString("title"),
                             )
                             if (url != null) main.post { onPanel?.invoke(url, json.optString("title"), copy) }
+                            return null
+                        }
+                        // Google's own title, site, snippet and thumbnail of its first result (aimode.js topCard).
+                        if (json.optString("type") == "top-card") {
+                            val thumb = json.optString("thumb").takeIf { it.startsWith("data:image/") }.orEmpty()
+                            main.post {
+                                onCard?.invoke(
+                                    json.optString("host"),
+                                    json.optString("title"),
+                                    json.optString("site"),
+                                    json.optString("snippet"),
+                                    thumb,
+                                )
+                            }
                             return null
                         }
                         // The search's own first results, fetched ahead by the answer's page (see aimode.js).

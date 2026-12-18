@@ -473,6 +473,13 @@
           }
           if (!answerLooked) {
             answerLooked = true;
+            // Google's own title, site, snippet and thumbnail of its first result, shown at once in U1's window as a
+            // card while the result's address is still being looked up (Speed lab, 2026-12-13: the window loading
+            // the whole site was 3.6 s of 7.8 s). Taken as Google shows them, never written by Foundry.
+            const card = topCard(doc);
+            if (card) {
+              browser.runtime.sendNativeMessage("foundry", { type: "top-card", query: q, ...card });
+            }
             topOutline = outlineTop(doc);
             savePage(q + " all", doc);
             const area = answerArea(doc);
@@ -694,6 +701,39 @@
    * The page's first web result: a link with a heading going out through Google's redirect or to another site, and
    * not in one of Google's own strips (2026-12-09: "15% of 240" opened with a strip of YouTube Shorts).
    */
+  /**
+   * Google's first web result as Google shows it: {title, site, snippet, thumb}; thumb is the small picture Google
+   * inlines next to it (a data: address), or "". Null without a title.
+   */
+  function topCard(doc) {
+    const link = firstWebResult(doc);
+    const heading = link?.querySelector('h3, [role="heading"]');
+    if (!heading) {
+      return null;
+    }
+    // The result's box: the biggest block around the link that is still just this result.
+    let box = link;
+    while (box.parentElement && box.parentElement !== doc.body && visibleText(box.parentElement).length < 700) {
+      box = box.parentElement;
+    }
+    const title = heading.textContent.trim();
+    const site = visibleText(link).replace(title, "").trim().split(/\s*[›·]\s*|\s+https?:\/\//)[0].slice(0, 60);
+    const all = visibleText(box).replace(/\s+/g, " ");
+    const after = all.slice(all.indexOf(title) + title.length);
+    const snippet = after
+      .replace(visibleText(link).replace(title, "").replace(/\s+/g, " ").trim(), "")
+      .replace(/^\s*Web results\s*/, "")
+      .trim()
+      .slice(0, 320);
+    const thumb =
+      [...box.querySelectorAll("img")]
+        .map(i => i.getAttribute("src") || "")
+        .find(src => /^data:image\/(jpeg|png|webp)/.test(src) && src.length > 2000 && src.length < 80000) || "";
+    // The address Google shows under the title, so the app can tell the card belongs to the window's result.
+    const host = (/https?:\/\/([^\s›/]+)/.exec(visibleText(link)) || [])[1] || "";
+    return { title, site, snippet, thumb, host: host.replace(/^www\./, "") };
+  }
+
   function firstWebResult(doc) {
     return [...doc.querySelectorAll("a[href]")].find(
       a =>
