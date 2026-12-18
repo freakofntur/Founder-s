@@ -388,14 +388,17 @@ The direction is decided after 12 dp of movement (`DECIDE_DP`):
 
 Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../foundry/results/`.
 
-- **The three kinds of results (owner's model, 2026-12-19; use these terms):**
-  1. **Google's own pages, conditioned by Foundry:** U-1 (Google results), L0 (AI answer), U0u0 (Google Images),
-     U0l0 (Google Videos).
-  2. **First results ("the crawler"):** the first relevant result into **U1, U0u1, U0l1**, so something shows *before*
-     the AI answers. Must be fast; to be replaced by a search API (Google results first; other providers later, with
-     Google optional in settings). U1 can also be Google's own answer box (weather, calculator, a person's facts), so
-     any API used must return answer boxes too.
-  3. **The AI answer's sources:** the rest: U2…, U0u2…, U0l2….
+- **Names since 2026-12-19 (owner: "do the shift and rename"; older notes and code comments use the old names):**
+  **U0** = Google's results (was U-1) · **U1** = the pictures and videos frame (was U0; its rows U1u0/U1u1… pictures
+  and U1l0/U1l1… videos, were U0u/U0l) · **U2** = the first result or Google's answer box (was U1) · **U3…** = the AI
+  answer's sources (were U2…) · L0 = the AI answer. The Group view opens on **U2** with U3 beside it.
+- **The three kinds of results (owner's model, 2026-12-19):**
+  1. **Google's own pages, conditioned by Foundry:** U0 (Google results), L0 (AI answer), U1u0 (Google Images),
+     U1l0 (Google Videos).
+  2. **First results:** the first relevant result into **U2, U1u1, U1l1**, so something shows *before* the AI answers.
+     Must be fast. U2 can also be Google's own answer box (weather, calculator, a person's facts). Today read from
+     Google's pages ("the crawler"); Google's own card (title, snippet, thumbnail) shows at once (e92d290).
+  3. **The AI answer's sources:** the rest: U3…, U1u2…, U1l2….
 - **Free only (owner, 2026-12-19):** no paid services. Use search/AI APIs only within their free limits, signed up with
   no card on file and no auto-billing; when a free limit runs out, fall back automatically to our own crawler or to
   fetching and reading the page ourselves.

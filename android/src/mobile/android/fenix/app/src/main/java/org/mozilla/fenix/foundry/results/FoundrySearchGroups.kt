@@ -109,10 +109,11 @@ data class FoundryRows(val upper: List<FoundryWindow?>, val lower: List<FoundryW
 
     companion object {
         /**
-         * The window a search group's upper row opens on: U0 (its images and videos) and U1. Google's results are U-1,
-         * one swipe back, off screen (owner, 2026-12-09).
+         * The window a search group's upper row opens on: U2, the first result or Google's own answer, with U3 beside
+         * it. Names since 2026-12-19 (owner: "do the shift and rename"): U0 = Google's results, U1 = the pictures and
+         * videos frame, U2 = the first result / answer box, U3… = the AI answer's sources; one swipe back shows U1.
          */
-        const val UPPER_OPENING = 1
+        const val UPPER_OPENING = 2
 
         /** The lower row opens on L0, Google's AI answer: often good enough as a first read (owner, 2026-12-01). */
         const val LOWER_OPENING = 0
