@@ -87,8 +87,10 @@ class FoundryRowDrag(
         if (owner !== who) return
         if (!decided && dx != 0f) {
             decided = true
-            val atFirst = state.currentPage == 0 && state.currentPageOffsetFraction <= 0f
-            val atLast = state.currentPage == state.pageCount - 1 && state.currentPageOffsetFraction >= 0f
+            // "Can't move further that way", not "on the first/last window": a row whose windows all fit on screen
+            // (U0 and U1 as a pair, 2026-12-19) can't move at all, and must pass every swipe on.
+            val atFirst = !state.canScrollBackward
+            val atLast = !state.canScrollForward
             val outward = (dx > 0 && atFirst) || (dx < 0 && atLast)
             handedOff = !vertical && outward && parent?.begin(who) == true
         }

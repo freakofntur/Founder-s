@@ -91,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.geometry.Offset
@@ -318,6 +319,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 // Fillers give every row something, so a search no longer jumps to Google's
                                 // own windows when the answer cites nothing (U-1 stays off screen).
                                 openAtStart = false,
+                                // U2 alone is landscape, like L0; the other U windows stay portrait (owner).
+                                wideAt = FoundryRows.UPPER_OPENING,
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
@@ -628,8 +631,14 @@ private fun GroupView(
     query: String,
     onSubmit: (String) -> Unit,
     landscapeUpper: Boolean = false,
+    /** The one U window shown landscape, full width, like L0 (U2, owner 2026-12-19); -1 for none. */
+    wideAt: Int = -1,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
+    if (!landscapeUpper && wideAt >= 0 && rows.upper.size > wideAt) {
+        SplitGroupView(groupId, rows, status, wideAt, lowerOpening, openAtStart, query, onSubmit, window)
+        return
+    }
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
     val context = LocalContext.current
     val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
@@ -716,6 +725,170 @@ private fun GroupView(
     }
 }
 
+/**
+ * A search's Group view with U2 landscape (owner, 2026-12-19: "turn only u2 into landscape, keeping other u as
+ * portrait"). The U row has three parts, each one swipe apart: the windows before U2 (U0, U1) as a portrait pair, U2
+ * alone at full width, and the windows after it (U3…) in portrait pairs that scroll on their own; past their start a
+ * swipe goes back to U2. On U2 the U row is as tall as a landscape window and L0 takes the rest of the screen; on the
+ * portrait parts the U row is tall again, and the heights follow the swipe. The dots count every U window and jump
+ * to any of them.
+ */
+@Composable
+private fun SplitGroupView(
+    groupId: String,
+    rows: FoundryRows,
+    status: String?,
+    wideAt: Int,
+    lowerOpening: Int,
+    openAtStart: Boolean,
+    query: String,
+    onSubmit: (String) -> Unit,
+    window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val before = wideAt
+    val after = (rows.upper.size - wideAt - 1).coerceAtLeast(0)
+    // The U row's parts: before U2 (if any), U2, after U2 (if any).
+    val beforePage = if (before > 0) 0 else -1
+    val widePage = if (before > 0) 1 else 0
+    val afterPage = if (after > 0) widePage + 1 else -1
+    val parts = widePage + 1 + (if (after > 0) 1 else 0)
+    // Positions are kept as the window's place in the whole U row, as before.
+    val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
+    val savedUpper = saved?.first
+    fun partOf(i: Int) = when {
+        i < wideAt -> beforePage.coerceAtLeast(0)
+        i == wideAt -> widePage
+        else -> if (afterPage >= 0) afterPage else widePage
+    }
+    val outer = rememberPagerState(initialPage = savedUpper?.let(::partOf) ?: widePage) { parts }
+    val afterRow = rememberPagerState(
+        initialPage = ((savedUpper ?: 0) - wideAt - 1).coerceIn(0, (after - 1).coerceAtLeast(0)),
+    ) { after }
+    val lower = rememberPagerState(initialPage = saved?.second ?: lowerOpening) { rows.lower.size }
+    val outerMoved = KeepOpeningUntilMoved(outer, widePage, parts, alreadyMoved = saved != null)
+    val lowerMoved = KeepOpeningUntilMoved(lower, lowerOpening, rows.lower.size, alreadyMoved = saved != null)
+    /** The U window at the row's left edge now, counted along the whole row. */
+    fun current(): Int = when (outer.settledPage) {
+        beforePage -> 0
+        afterPage -> wideAt + 1 + afterRow.settledPage
+        else -> wideAt
+    }
+    LaunchedEffect(outer, afterRow, lower) {
+        snapshotFlow { Triple(current(), lower.settledPage, outerMoved.value || lowerMoved.value) }
+            .collect { (u, l, moved) -> if (moved) FoundrySearchGroups.savePosition(context, groupId, u, l) }
+    }
+    LaunchedEffect(openAtStart) {
+        if (openAtStart && saved == null && beforePage >= 0) outer.animateScrollToPage(beforePage)
+    }
+    fun jump(i: Int, animate: Boolean) {
+        scope.launch {
+            val part = partOf(i)
+            when (part) {
+                afterPage -> afterRow.scrollToPage((i - wideAt - 1).coerceIn(0, after - 1))
+            }
+            if (animate) outer.animateScrollToPage(part) else outer.scrollToPage(part)
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val landscape = minOf((maxWidth - EDGE * 2) * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
+        val pairWidth = (maxWidth - EDGE * 2 - GAP) / 2
+        val tall = maxHeight - (landscape + SEARCH_OVER_L0) - GAP
+        // The U row is landscape-tall on U2, tall elsewhere. It changes once the row has settled, not during the swipe:
+        // resizing the live pages under the finger made Android cancel the touch and the swipe stopped.
+        val upperHeight by animateDpAsState(
+            targetValue = if (outer.settledPage == widePage) landscape else tall,
+            label = "U row height",
+        )
+        val outerShown by mostlyVisible(outer)
+        val afterShown by mostlyVisible(afterRow)
+        val shown =
+            buildSet {
+                if (beforePage in outerShown) (0 until before).forEach { add(it) }
+                if (widePage in outerShown) add(wideAt)
+                if (afterPage in outerShown) afterShown.forEach { add(wideAt + 1 + it) }
+            }
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
+            Box(modifier = Modifier.fillMaxWidth().height(upperHeight)) {
+                WindowRow(state = outer, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { part ->
+                    when (part) {
+                        widePage -> window(rows.upper[wideAt], wideAt in shown, Modifier.fillMaxSize())
+                        // U0 and U1 fill the screen together: a plain pair, not a row of its own, so every swipe
+                        // on them moves the U row.
+                        beforePage -> Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                            for (i in 0 until before) {
+                                Box(modifier = Modifier.width(pairWidth).fillMaxHeight()) {
+                                    window(rows.upper[i], i in shown, Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                        else -> NestedPairs(afterRow, pairWidth) { i ->
+                            val at = wideAt + 1 + i
+                            window(rows.upper.getOrNull(at), at in shown, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                RowDots(
+                    state = outer,
+                    count = rows.upper.size,
+                    shown = shown,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
+                    jump = ::jump,
+                )
+            }
+            if (rows.lower.isNotEmpty()) {
+                val lowerShown by mostlyVisible(lower)
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    WindowRow(state = lower, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { i ->
+                        window(rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
+                    }
+                    if (status != null) {
+                        StatusLine(status, Modifier.align(Alignment.TopCenter).padding(top = DOTS_INSET))
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        RowDots(
+                            state = lower,
+                            count = rows.lower.size,
+                            shown = lowerShown,
+                            tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
+                            tint = CLAUDE_ORANGE,
+                        )
+                        SearchBar(query = query, onSubmit = onSubmit)
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    if (status != null) StatusLine(status, Modifier)
+                    SearchBar(query = query, onSubmit = onSubmit)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Portrait windows in pairs inside one part of the U row ([SplitGroupView]): a row of its own, which moves the U row
+ * once swiped past either end. The U row leaves the swipes that start on it to it.
+ */
+@Composable
+private fun NestedPairs(state: PagerState, pairWidth: Dp, page: @Composable (Int) -> Unit) {
+    val outer = LocalNestedRows.current
+    val area = remember { Any() }
+    DisposableEffect(outer) { onDispose { outer?.areas?.remove(area) } }
+    WindowRow(
+        state = state,
+        pageSize = PageSize.Fixed(pairWidth),
+        modifier = Modifier.fillMaxSize().onGloballyPositioned { outer?.areas?.set(area, it.boundsInRoot()) },
+        edge = 0.dp,
+        page = page,
+    )
+}
+
 /** What the search is doing ("Reading Google's AI answer… 7 sources so far"), laid over the windows. */
 @Composable
 private fun StatusLine(text: String, modifier: Modifier) {
@@ -748,6 +921,8 @@ private fun RowDots(
     tinted: Int = -1,
     tint: Color = Color.Unspecified,
     modifier: Modifier = Modifier,
+    /** For a row made of several parts ([SplitUpperRow]): goes to window [index], animated or not. */
+    jump: ((index: Int, animate: Boolean) -> Unit)? = null,
 ) {
     if (count <= 1) return
     val scope = rememberCoroutineScope()
@@ -764,14 +939,23 @@ private fun RowDots(
                 .height(DOT_TOUCH_HEIGHT)
                 .clip(RoundedCornerShape(50))
                 .background(OVER_PAGE_SCRIM)
-                .pointerInput(count, state) {
-                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.x, size.width)) } }
+                .pointerInput(count, state, jump) {
+                    detectTapGestures { at ->
+                        val i = indexAt(at.x, size.width)
+                        if (jump != null) jump(i, true) else scope.launch { state.animateScrollToPage(i) }
+                    }
                 }
-                .pointerInput(count, state) {
+                .pointerInput(count, state, jump) {
+                    var last = -1
                     detectHorizontalDragGestures { change, _ ->
                         change.consume()
                         val i = indexAt(change.position.x, size.width)
-                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                        if (jump != null) {
+                            if (i != last) jump(i, false)
+                            last = i
+                        } else if (i != state.currentPage) {
+                            scope.launch { state.scrollToPage(i) }
+                        }
                     }
                 }
                 .padding(horizontal = DOT_END),
