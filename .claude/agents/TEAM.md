@@ -14,6 +14,8 @@
 - **Thesis:** Google AI answer source cards are the best results; Google's own first results are placeholders that load
   first and get pushed to the edge as AI cards arrive.
 - Read `CLAUDE.md` and `~/.claude/projects/-Users-neelkanthgarg-AndroidProjects-Founder-s/memory/work-log.md` first.
+- **Free only (owner, 2026-12-19):** no paid services; free tiers only, no card on file; when a limit runs out, fall
+  back to our own crawler or page reader.
 - **Google:** never batch-probe. At most one live Google search per 5 minutes across the whole team; only the Speed
   lab and main run them. Never solve a CAPTCHA. Never disguise requests (fake Sec-Fetch headers etc.): blocked, don't
   retry.

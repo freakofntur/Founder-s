@@ -396,6 +396,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
      Google optional in settings). U1 can also be Google's own answer box (weather, calculator, a person's facts), so
      any API used must return answer boxes too.
   3. **The AI answer's sources:** the rest: U2…, U0u2…, U0l2….
+- **Free only (owner, 2026-12-19):** no paid services. Use search/AI APIs only within their free limits, signed up with
+  no card on file and no auto-billing; when a free limit runs out, fall back automatically to our own crawler or to
+  fetching and reading the page ourselves.
 
 - **Flow:** `FoundryResults.openIfSearch` (called from patch 0007) → `FoundrySearchGroups.start` remembers the group
   (JSON file `foundry-search-groups.json`), installs Foundry's built-in extension and opens AI Mode (`udm=50`) in a
