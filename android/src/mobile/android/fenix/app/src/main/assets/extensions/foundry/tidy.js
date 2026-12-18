@@ -87,8 +87,8 @@
 
   const style = document.createElement("style");
   style.textContent = `
-    ${KNOWN.join(",\n    ")},
-    [data-foundry-popup] { display: none !important; }
+    /* Only in a window: a full page keeps its banners, so a cookie wall can be answered there (audit 2026-12-13). */
+    :root[data-foundry-window] :is(${KNOWN.join(", ")}, [data-foundry-popup]) { display: none !important; }
 
     /* YouTube in a small window: no cramped top bar or chips (the full page keeps them). */
     @media (max-height: 560px) {
@@ -113,6 +113,38 @@
     return text.length < 600 && POPUP_TEXT.test(text);
   }
 
+  /**
+   * Pop-ups are hidden only while the page is in a window: reader.js marks the page with data-foundry-window when the
+   * app says it is one. Opened full screen, the mark goes, and the page gets its banners back, and the scroll lock a
+   * banner had set, so a cookie prompt can be answered (it used to stay hidden on every page; audit 2026-12-13).
+   * Judging "in a window" by the page's size looped with the reading view, which changes that size (froze the Group
+   * view on the emulator, 2026-12-19).
+   */
+  const inWindow = () => !!document.documentElement?.hasAttribute("data-foundry-window");
+  /**
+   * Pages reader.js leaves alone (same list as its SKIP, except Google's AI answer, which it reads) never get the mark
+   * from it: for them the window's size decides, which is safe there because no reading view changes their size.
+   */
+  const NO_READER =
+    /(^|\.)(google\.[a-z.]+|claude\.ai|chatgpt\.com|openai\.com|youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly)$/
+      .test(location.hostname) && new URLSearchParams(location.search).get("udm") !== "50";
+  function markBySize() {
+    if (NO_READER && document.documentElement) {
+      document.documentElement.toggleAttribute("data-foundry-window", inPreview());
+    }
+  }
+  window.addEventListener("resize", markBySize);
+  new MutationObserver(() => {
+    if (inWindow()) {
+      tidy();
+      return;
+    }
+    for (const unlocked of document.querySelectorAll("[data-foundry-unlocked]")) {
+      unlocked.style.removeProperty("overflow-y");
+      unlocked.removeAttribute("data-foundry-unlocked");
+    }
+  }).observe(document.documentElement || document, { attributes: true, attributeFilter: ["data-foundry-window"] });
+
   function tidy() {
     if (!document.documentElement) {
       return;
@@ -124,6 +156,7 @@
       return;
     }
     // Banners and sheets that float over the page and talk about cookies or the app.
+    markBySize();
     const preview = inPreview();
     // Pop-ups are dialogs or sit near the top of the page, so only those are looked at (cheap on long pages).
     const candidates = new Set(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]'));
@@ -149,9 +182,10 @@
       }
     }
     // A banner often locks scrolling while it is up; with it hidden, let the page scroll again.
-    for (const root of [document.documentElement, document.body]) {
+    for (const root of inWindow() ? [document.documentElement, document.body] : []) {
       if (getComputedStyle(root).overflowY === "hidden" && document.querySelector("[data-foundry-popup]")) {
         root.style.setProperty("overflow-y", "auto", "important");
+        root.setAttribute("data-foundry-unlocked", "");
       }
     }
     if (/(^|\.)youtube\.com$/.test(location.hostname) && location.pathname === "/results") {

@@ -1542,6 +1542,8 @@
     port.onMessage.addListener(message => {
       heard = true;
       wanted = !!message.reader;
+      // tidy.js hides pop-ups only in a window.
+      document.documentElement?.toggleAttribute("data-foundry-window", wanted);
       mode = message.mode || "lite";
       query = message.query || query;
       cited = message.passage || cited;
