@@ -1084,7 +1084,7 @@ private fun Overlay(
  * while the design is worked out; false turns it off.
  */
 private const val SERIES_COLOURS = true
-private val SERIES_BORDER = 2.5.dp
+private val SERIES_BORDER = 0.75.dp
 private val SERIES_PAGES = Color(0xFFFF9F1C)
 private val SERIES_MEDIA_FRAME = Color(0xFF3DDC84)
 private val SERIES_PICTURES = Color(0xFF4FC3F7)
