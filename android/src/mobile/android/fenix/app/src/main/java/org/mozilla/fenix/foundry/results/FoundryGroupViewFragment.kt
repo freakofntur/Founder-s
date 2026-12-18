@@ -93,7 +93,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -636,11 +642,12 @@ private fun GroupView(
                 }
                 // In the row's top-right corner, like a gallery's page count: centred, the dots covered the site icon in
                 // the corner of whichever window sat right of the middle.
-                RowDots(
+                LDots(
                     state = upper,
                     count = rows.upper.size,
+                    corner = upperOpening,
                     shown = upperShown,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = DOTS_INSET, end = EDGE + DOTS_INSET),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = DOTS_INSET, start = EDGE + DOTS_INSET),
                 )
             }
             if (hasLower) {
@@ -652,18 +659,21 @@ private fun GroupView(
                     if (status != null) {
                         StatusLine(status, Modifier.align(Alignment.TopCenter).padding(top = DOTS_INSET))
                     }
+                    // The same upside-down L as the U row's, in L0's top-left corner: L0 at the corner, L1… along.
+                    LDots(
+                        state = lower,
+                        count = rows.lower.size,
+                        corner = lowerOpening,
+                        shown = lowerShown,
+                        modifier = Modifier.align(Alignment.TopStart).padding(top = DOTS_INSET, start = EDGE + DOTS_INSET),
+                        // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
+                        tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
+                        tint = CLAUDE_ORANGE,
+                    )
                     Column(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        RowDots(
-                            state = lower,
-                            count = rows.lower.size,
-                            shown = lowerShown,
-                            // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
-                            tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
-                            tint = CLAUDE_ORANGE,
-                        )
                         SearchBar(query = query, onSubmit = onSubmit)
                     }
                 }
@@ -753,6 +763,78 @@ private fun RowDots(
             val lit = if (i == tinted) tint else Color.White
             val color = if (i in shown) lit else lit.copy(alpha = DIM_DOT_ALPHA)
             Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
+        }
+    }
+}
+
+/**
+ * A row's dots as an upside-down L in its top-left corner (owner's option B, 2026-12-19: "inverted dot"). The corner
+ * dot is the window the row opens on ([corner]: U2, or L0); the dots running down are the windows before it (U1, U0),
+ * the dots running along the top the windows after it. The dots stay put; a light mark slides over the windows on
+ * screen, showing how many lie each way. Tap a dot to jump to its window; slide along the L to scrub.
+ */
+@Composable
+private fun LDots(
+    state: PagerState,
+    count: Int,
+    corner: Int,
+    shown: Set<Int>,
+    modifier: Modifier = Modifier,
+    tinted: Int = -1,
+    tint: Color = Color.Unspecified,
+) {
+    if (count <= 1) return
+    val cornerAt = corner.coerceIn(0, count - 1)
+    val before = cornerAt
+    val after = count - 1 - cornerAt
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val step = with(density) { (DOT_SIZE + DOT_GAP).toPx() }
+    val pad = with(density) { (DOT_TOUCH_HEIGHT / 2).toPx() }
+    /** Where window [i]'s dot sits: down the side before the corner, along the top after it. */
+    fun at(i: Int): Offset {
+        val k = i - cornerAt
+        return if (k < 0) Offset(pad, pad - k * step) else Offset(pad + k * step, pad)
+    }
+    fun nearest(p: Offset): Int = (0 until count).minBy { (at(it) - p).getDistanceSquared() }
+    val width = with(density) { (pad * 2 + after * step).toDp() }
+    val height = with(density) { (pad * 2 + before * step).toDp() }
+    Canvas(
+        modifier =
+            modifier
+                .size(width, height)
+                .pointerInput(count, cornerAt, state) {
+                    detectTapGestures { p -> scope.launch { state.animateScrollToPage(nearest(p)) } }
+                }
+                .pointerInput(count, cornerAt, state) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        val i = nearest(change.position)
+                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                    }
+                },
+    ) {
+        fun line(from: Int, to: Int) =
+            Path().apply {
+                moveTo(at(from).x, at(from).y)
+                for (i in from + 1..to) lineTo(at(i).x, at(i).y)
+                // One dot alone: a dot-long stroke, so a round cap still draws it.
+                if (from == to) lineTo(at(to).x + 0.01f, at(to).y)
+            }
+        val join = StrokeJoin.Round
+        drawPath(line(0, count - 1), OVER_PAGE_SCRIM, style = Stroke(pad * 2, cap = StrokeCap.Round, join = join))
+        if (shown.isNotEmpty()) {
+            drawPath(
+                line(shown.min(), shown.max()),
+                Color.White.copy(alpha = 0.9f),
+                style = Stroke(pad * 1.3f, cap = StrokeCap.Round, join = join),
+            )
+        }
+        val radius = DOT_SIZE.toPx() / 2
+        for (i in 0 until count) {
+            val base = if (i == tinted) tint else Color.White
+            val color = if (i in shown) Color(0xFF141417) else base.copy(alpha = DIM_DOT_ALPHA + 0.25f)
+            drawCircle(color, radius = if (i == cornerAt) radius * 1.3f else radius, center = at(i))
         }
     }
 }
