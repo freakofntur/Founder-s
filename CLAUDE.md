@@ -621,10 +621,15 @@ Oldest first.
 
 ## Working with the owner
 
-- **Who does what (owner's decision, 2026-11-28):** the **Founder** agent (`.claude/agents/founder.md`) does market
-  research and marketing, and is the UI and feature engineer: it designs, builds and pushes screens and features. The
-  **main Claude session** does quality checks: it tests Founder's work on the emulator and phone, fixes small bugs, and
-  sends bigger problems back to Founder.
+- **Who does what (owner's decision, 2026-12-13; replaces the 11-28 split):** see `.claude/agents/TEAM.md`. The
+  **main session** builds the browser one step at a time and owns the emulator. **Founder** = competitor analysis and
+  market research (Notion). **UX/UI consultant** = mock-ups, dots options, mood board. **Speed lab** = experiments
+  toward instant results, handed off in `docs/design/speed-lab.md`. **Code auditor** = findings in `docs/audit/`.
+- **Phone:** still the real test. Run `phone-connect` after each build; if it fails, keep working on the emulator and
+  retry on the next build, rather than stopping to wait for the port (owner, 2026-12-13).
+- **Telegram group "FOUNDRY TEAM UPDATES"** (bot @Foundry_liason_bot): short updates and questions to the owner with
+  `~/dev-tools/bin/team-msg "<Agent>" "<text>"`; read replies with `~/dev-tools/bin/team-inbox` at the start of each
+  step. Token in `~/dev-tools/secrets/`, never in the repo.
 - **Keep Notion in sync with the work, always.** The owner's Notion page "Foundry browser" (use the Notion connector)
   is the shared vision board. Claude may edit it freely: add, change or remove features, and add screenshots and
   inspiration. Whenever work happens, update it in the same session so it matches reality:
