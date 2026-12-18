@@ -31,7 +31,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,7 +53,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,6 +94,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -405,6 +407,7 @@ class FoundryGroupViewFragment : DialogFragment() {
      */
     @Composable
     private fun MediaWindow(rows: FoundryRows, isShown: Boolean, query: String, modifier: Modifier) {
+        val outer = LocalNestedRows.current
         // U0 and its own view share one remembered position, so each opens where the other was left (owner,
         // 2026-12-06).
         val context = LocalContext.current
@@ -446,8 +449,27 @@ class FoundryGroupViewFragment : DialogFragment() {
                 ).filter { it.second.isNotEmpty() }.forEach { (state, windows, moved) ->
                     key(state) {
                         val shown by mostlyVisible(state)
+                        // Sideways again (owner, 2026-12-19: "turn the scroll back to left and right"): a swipe that
+                        // starts on a picture or video (or its dots) moves that row, and past its ends the U row; the
+                        // U row leaves those swipes to it.
+                        val windowsArea = remember { Any() }
+                        val dotsArea = remember { Any() }
+                        DisposableEffect(outer) {
+                            onDispose {
+                                outer?.areas?.remove(windowsArea)
+                                outer?.areas?.remove(dotsArea)
+                            }
+                        }
                         Box(modifier = Modifier.weight(1f)) {
-                            UpDownRow(state = state, modifier = Modifier.fillMaxSize()) { i ->
+                            WindowRow(
+                                state = state,
+                                pageSize = PageSize.Fill,
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .onGloballyPositioned { outer?.areas?.set(windowsArea, it.boundsInRoot()) },
+                                edge = 0.dp,
+                            ) { i ->
                                 // A stand-in (index 0) shows once it is swiped to. Only a swipe counts: while a
                                 // first picture arrives the row still sits on the stand-in for a moment.
                                 val loads = i != 0 || (moved.value && state.currentPage == 0)
@@ -460,7 +482,11 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 count = windows.size,
                                 corner = MEDIA_OPENING,
                                 shown = shown,
-                                modifier = Modifier.align(Alignment.TopStart).padding(DOTS_INSET),
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(DOTS_INSET)
+                                        .onGloballyPositioned { outer?.areas?.set(dotsArea, it.boundsInRoot()) },
                             )
                         }
                     }
@@ -721,15 +747,9 @@ private fun RowDots(
     shown: Set<Int>,
     tinted: Int = -1,
     tint: Color = Color.Unspecified,
-    /** Dots down a line, for a row that turns up and down (U0's pictures and videos). */
-    vertical: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (count <= 1) return
-    if (vertical) {
-        VerticalDots(state, count, shown, modifier)
-        return
-    }
     val scope = rememberCoroutineScope()
     val slot = with(LocalDensity.current) { (DOT_SIZE + DOT_GAP).toPx() }
     val gap = with(LocalDensity.current) { DOT_GAP.toPx() }
@@ -839,43 +859,6 @@ private fun LDots(
     }
 }
 
-/** [RowDots] down a line: tap one to jump there, slide along them to scrub. */
-@Composable
-private fun VerticalDots(state: PagerState, count: Int, shown: Set<Int>, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    val slot = with(LocalDensity.current) { (DOT_SIZE + DOT_GAP).toPx() }
-    val gap = with(LocalDensity.current) { DOT_GAP.toPx() }
-    fun indexAt(y: Float, height: Int): Int {
-        val start = (height - (count * slot - gap)) / 2
-        return ((y - start) / slot).toInt().coerceIn(0, count - 1)
-    }
-    Column(
-        modifier =
-            modifier
-                .width(DOT_TOUCH_HEIGHT)
-                .clip(RoundedCornerShape(50))
-                .background(OVER_PAGE_SCRIM)
-                .pointerInput(count, state) {
-                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.y, size.height)) } }
-                }
-                .pointerInput(count, state) {
-                    detectVerticalDragGestures { change, _ ->
-                        change.consume()
-                        val i = indexAt(change.position.y, size.height)
-                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
-                    }
-                }
-                .padding(vertical = DOT_END),
-        verticalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        repeat(count) { i ->
-            val color = if (i in shown) Color.White else Color.White.copy(alpha = DIM_DOT_ALPHA)
-            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
-        }
-    }
-}
-
 /** Space between dots: wide enough to land a finger on one. */
 private val DOT_GAP = 10.dp
 
@@ -959,13 +942,17 @@ private fun WindowRow(
     // A row inside another row's window (U0's images and videos) hands swipes past its ends to that row.
     val parent = LocalRowDrag.current
     val rowDrag = remember(state, parent) { FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent) }
-    CompositionLocalProvider(LocalRowDrag provides rowDrag) {
+    // Rows inside this row's windows (U1's pictures and videos) take the swipes that start on them.
+    val inner = remember { NestedRows() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    CompositionLocalProvider(LocalRowDrag provides rowDrag, LocalNestedRows provides inner) {
         HorizontalPager(
             state = state,
             modifier =
                 modifier
                     .fillMaxWidth()
-                    .sidewaysSwipes(rowDrag),
+                    .onGloballyPositioned { origin = it.positionInRoot() }
+                    .sidewaysSwipes(rowDrag) { at -> inner.contains(origin + at) },
             contentPadding = PaddingValues(horizontal = edge),
             pageSize = pageSize,
             pageSpacing = GAP,
@@ -975,72 +962,15 @@ private fun WindowRow(
     }
 }
 
-/**
- * A row that turns up and down, one window per swipe: U0's pictures and videos in the Group view (owner, 2026-12-10).
- * Up-and-down drags turn it ([upDownSwipes] on parts Compose draws, [SidewaysSwipeFrame] on live pages); sideways drags
- * move the row it sits in.
- */
-@Composable
-private fun UpDownRow(state: PagerState, modifier: Modifier, page: @Composable (Int) -> Unit) {
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
-    val parent = LocalRowDrag.current
-    val rowDrag = remember(state, parent) {
-        FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent, vertical = true)
-    }
-    CompositionLocalProvider(LocalRowDrag provides rowDrag) {
-        VerticalPager(
-            state = state,
-            modifier = modifier.upDownSwipes(rowDrag),
-            pageSize = PageSize.Fill,
-            pageSpacing = GAP,
-            beyondViewportPageCount = 1,
-            userScrollEnabled = false,
-        ) { i -> page(i) }
-    }
+/** Where rows sit inside a row's windows (on screen), so the outer row leaves the swipes that start there alone. */
+private class NestedRows {
+    val areas = mutableStateMapOf<Any, Rect>()
+
+    fun contains(at: Offset) = areas.values.any { it.contains(at) }
 }
 
-/** Turns an up-and-down row by up-and-down drags on the parts Compose draws (see [sidewaysSwipes]). */
-private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag): Modifier =
-    pointerInput(rowDrag) {
-        val owner = Any()
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            rowDrag.down()
-            val tracker = VelocityTracker()
-            tracker.addPosition(down.uptimeMillis, down.position)
-            var total = Offset.Zero
-            var upDown = false
-            try {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed) break
-                    val delta = change.positionChange()
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    if (!upDown) {
-                        total += delta
-                        val ratio = FoundryRowDrag.SIDEWAYS_RATIO
-                        if (abs(total.y) > viewConfiguration.touchSlop && abs(total.y) > abs(total.x) * ratio) {
-                            // A page's frame may already be turning the row: then leave this swipe to it.
-                            if (!rowDrag.begin(owner)) return@awaitEachGesture
-                            upDown = true
-                            rowDrag.drag(owner, total.y - delta.y)
-                        } else if (abs(total.x) > viewConfiguration.touchSlop) {
-                            // Sideways: the row this one sits in takes it.
-                            return@awaitEachGesture
-                        }
-                    }
-                    if (upDown) {
-                        rowDrag.drag(owner, delta.y)
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            } finally {
-                if (upDown) rowDrag.end(owner, tracker.calculateVelocity().y)
-            }
-        }
-    }
+/** The [NestedRows] of the row a window sits in. */
+private val LocalNestedRows = compositionLocalOf<NestedRows?> { null }
 
 /** The row a window sits in, so its page frame ([SidewaysSwipeFrame]) can move it. */
 private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
@@ -1049,11 +979,13 @@ private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
  * Moves the row by sideways drags on the parts Compose draws (headers, ask cards, placeholders). Live pages are
  * native views whose touches Compose never sees; [SidewaysSwipeFrame] does the same job for them.
  */
-private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag): Modifier =
+private fun Modifier.sidewaysSwipes(rowDrag: FoundryRowDrag, leave: (Offset) -> Boolean = { false }): Modifier =
     pointerInput(rowDrag) {
         val owner = Any()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // A swipe that starts on a row inside one of this row's windows belongs to that inner row.
+            if (leave(down.position)) return@awaitEachGesture
             rowDrag.down()
             val tracker = VelocityTracker()
             tracker.addPosition(down.uptimeMillis, down.position)
@@ -1284,14 +1216,9 @@ private fun WindowCard(
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .background(Color.Black.copy(alpha = 0.6f))
-                            // Room for the row's dots: under the words when they lie over the window's bottom edge
-                            // (U0's own view), beside them when they run down its right edge (the Group view).
-                            .padding(
-                                start = 10.dp,
-                                end = 10.dp + DOT_TOUCH_HEIGHT + DOTS_INSET,
-                                top = 6.dp,
-                                bottom = 6.dp + DOT_TOUCH_HEIGHT + DOTS_INSET,
-                            ),
+                            // Room under the words for the row's dots where they lie over the window's bottom edge
+                            // (U1's own view); in the Group view they sit in the top-left corner.
+                            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 6.dp + DOT_TOUCH_HEIGHT + DOTS_INSET),
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
