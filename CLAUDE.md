@@ -388,6 +388,15 @@ The direction is decided after 12 dp of movement (`DECIDE_DP`):
 
 Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../foundry/results/`.
 
+- **The three kinds of results (owner's model, 2026-12-19; use these terms):**
+  1. **Google's own pages, conditioned by Foundry:** U-1 (Google results), L0 (AI answer), U0u0 (Google Images),
+     U0l0 (Google Videos).
+  2. **First results ("the crawler"):** the first relevant result into **U1, U0u1, U0l1**, so something shows *before*
+     the AI answers. Must be fast; to be replaced by a search API (Google results first; other providers later, with
+     Google optional in settings). U1 can also be Google's own answer box (weather, calculator, a person's facts), so
+     any API used must return answer boxes too.
+  3. **The AI answer's sources:** the rest: U2…, U0u2…, U0l2….
+
 - **Flow:** `FoundryResults.openIfSearch` (called from patch 0007) → `FoundrySearchGroups.start` remembers the group
   (JSON file `foundry-search-groups.json`), installs Foundry's built-in extension and opens AI Mode (`udm=50`) in a
   background tab → navigates to `FoundryGroupViewFragment`.
