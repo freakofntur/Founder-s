@@ -453,12 +453,14 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 val loads = i != 0 || (moved.value && state.currentPage == 0)
                                 Window(windows[i], isShown && i in shown && loads, query, Modifier.fillMaxSize(), onTap = open)
                             }
-                            RowDots(
+                            // U1's own rows take the upside-down L in their top-left corner (owner, 2026-12-19),
+                            // so they never meet the U row's dots at its bottom centre.
+                            LDots(
                                 state = state,
                                 count = windows.size,
+                                corner = MEDIA_OPENING,
                                 shown = shown,
-                                vertical = true,
-                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = DOTS_INSET),
+                                modifier = Modifier.align(Alignment.TopStart).padding(DOTS_INSET),
                             )
                         }
                     }
@@ -642,12 +644,12 @@ private fun GroupView(
                 }
                 // In the row's top-right corner, like a gallery's page count: centred, the dots covered the site icon in
                 // the corner of whichever window sat right of the middle.
-                LDots(
+                // Centred at the bottom of the row's own windows (owner, 2026-12-19: "as they were since start").
+                RowDots(
                     state = upper,
                     count = rows.upper.size,
-                    corner = upperOpening,
                     shown = upperShown,
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = DOTS_INSET, start = EDGE + DOTS_INSET),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
                 )
             }
             if (hasLower) {
@@ -659,21 +661,18 @@ private fun GroupView(
                     if (status != null) {
                         StatusLine(status, Modifier.align(Alignment.TopCenter).padding(top = DOTS_INSET))
                     }
-                    // The same upside-down L as the U row's, in L0's top-left corner: L0 at the corner, L1… along.
-                    LDots(
-                        state = lower,
-                        count = rows.lower.size,
-                        corner = lowerOpening,
-                        shown = lowerShown,
-                        modifier = Modifier.align(Alignment.TopStart).padding(top = DOTS_INSET, start = EDGE + DOTS_INSET),
-                        // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
-                        tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
-                        tint = CLAUDE_ORANGE,
-                    )
                     Column(
                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        RowDots(
+                            state = lower,
+                            count = rows.lower.size,
+                            shown = lowerShown,
+                            // Claude has a fixed slot in the lower row; its dot wears its orange (owner, 2026-12-05).
+                            tinted = rows.lower.indexOfFirst { it?.role == FoundryWindow.Role.CLAUDE },
+                            tint = CLAUDE_ORANGE,
+                        )
                         SearchBar(query = query, onSubmit = onSubmit)
                     }
                 }
@@ -768,9 +767,10 @@ private fun RowDots(
 }
 
 /**
- * A row's dots as an upside-down L in its top-left corner (owner's option B, 2026-12-19: "inverted dot"). The corner
- * dot is the window the row opens on ([corner]: U2, or L0); the dots running down are the windows before it (U1, U0),
- * the dots running along the top the windows after it. The dots stay put; a light mark slides over the windows on
+ * A row's dots as an upside-down L in its top-left corner (owner's option B, 2026-12-19: "inverted dot"), for U1's
+ * own picture and video rows. The corner dot is the window the row opens on ([corner]: the first picture or video
+ * found); the dots running down are the windows before it (Google's own picture or video search), the dots running
+ * along the top the windows after it. The dots stay put; a light mark slides over the windows on
  * screen, showing how many lie each way. Tap a dot to jump to its window; slide along the L to scrub.
  */
 @Composable
