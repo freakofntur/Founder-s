@@ -174,6 +174,8 @@ object FoundryAiMode {
         onPanel: ((url: String, title: String, copy: String) -> Unit)? = null,
         onTopMissing: ((FoundrySource.Kind) -> Unit)? = null,
         onCard: ((host: String, title: String, site: String, snippet: String, thumb: String) -> Unit)? = null,
+        /** Google's card page (opened with the search) found no card. */
+        onNoPanel: (() -> Unit)? = null,
         onSources: (List<FoundrySource>, done: Boolean) -> Unit,
     ) {
         // One listener per page: the search start and the L0 window both ask, and two listeners made every message
@@ -194,6 +196,11 @@ object FoundryAiMode {
                         }
                         if (json.optString("type") == "aimode-debug") {
                             Log.i(LOG_TAG, "AI Mode reader found nothing yet: ${json.optJSONObject("info")}")
+                            return null
+                        }
+                        if (json.optString("type") == "panel-none") {
+                            Log.i(LOG_TAG, "Google has no card of its own for this search")
+                            main.post { onNoPanel?.invoke() }
                             return null
                         }
                         // Google's own answer box or knowledge panel for the search (see aimode.js answerArea).

@@ -376,6 +376,12 @@ object FoundrySearchGroups {
     private val answerCopies = HashMap<String, String>()
 
 
+    /** How long after a search starts its card page joins the search's tab group (made with the AI tab, just before). */
+    private const val CARD_PAGE_GROUP_DELAY_MS = 1_500L
+
+    /** A card page with no card goes after this long even if it gave no first result. */
+    private const val CARD_PAGE_MAX_MS = 60_000L
+
     /** How long a search shows that it is still reading Google's answer, at most (sources can come later still). */
     private const val STOP_READING_MS = 200_000L
 
@@ -472,6 +478,7 @@ object FoundrySearchGroups {
                 val session = awaitSession(app, tabId) ?: return@launch
                 watchAnswer(app, id, session)
             }
+            openCardPage(app, id, query)
         }
         reading.value += id
         main.postDelayed({ addSources(app, id, emptyList()) }, GIVE_UP_MS)
@@ -527,13 +534,72 @@ object FoundrySearchGroups {
         }
     }
 
-    /** Google's own answer for the search, isolated from its "All" page ([url]), as U1; once per search. */
+    /** Each new search's Google card page, by group, until it says whether there is a card. */
+    private val cardPages = HashMap<String, String>()
+
+    /**
+     * Opens Google's "All" page for [query], made to show only Google's own card, beside the AI answer as the search
+     * starts. It says within seconds whether there is a card (K then shows this very tab) and gives the first result;
+     * read from the AI answer's page, both waited ~15 s for Google's AI to start answering (2026-12-19).
+     */
+    @MainThread
+    private fun openCardPage(context: Context, groupId: String, query: String) {
+        val components = context.components
+        val tabId =
+            components.useCases.tabsUseCases.addTab(
+                url = "https://www.google.com/search?foundry=panel&foundry-probe=1&q=${enc(query)}",
+                selectTab = false,
+                startLoading = true,
+                flags = CARD_LOAD_FLAGS,
+                title = "Google",
+            )
+        cardPages[groupId] = tabId
+        scope.launch {
+            // In the search's tab group, so it never shows as a stray tab (the group is made with the AI tab).
+            delay(CARD_PAGE_GROUP_DELAY_MS)
+            withContext(io) { components.core.tabGroupRepository.addTabsToTabGroup(groupId, listOf(tabId)) }
+        }
+        // With no card, the page goes once it has also given the first result (or after a minute).
+        var noCard = false
+        var topDone = false
+        fun closeIfDone(force: Boolean = false) {
+            if ((force || (noCard && topDone)) && cardPages[groupId] == tabId) {
+                cardPages.remove(groupId)
+                components.useCases.tabsUseCases.removeTab(tabId)
+            }
+        }
+        scope.launch {
+            val session = awaitSession(context, tabId) ?: return@launch
+            FoundryAiMode.watch(
+                components.core.engine,
+                session,
+                onTop = { kind, sources ->
+                    takeTop(context, groupId, kind, sources)
+                    if (kind == FoundrySource.Kind.PAGE) {
+                        topDone = true
+                        closeIfDone()
+                    }
+                },
+                onPanel = { url, title, copy -> addPanel(context, groupId, url, title, copy) },
+                onNoPanel = {
+                    noCard = true
+                    closeIfDone()
+                },
+            ) { _, _ -> }
+        }
+        main.postDelayed({ if (noCard) closeIfDone(force = true) }, CARD_PAGE_MAX_MS)
+    }
+
+    /** Google's own answer for the search, isolated from its "All" page ([url]), as K; once per search. */
     @MainThread
     private fun addPanel(context: Context, groupId: String, url: String, title: String, copy: String) {
         if (copy.isNotBlank()) answerCopies[groupId] = copy
+        // The card page opened with the search becomes K's own tab: nothing loads twice.
+        val cardTab = cardPages.remove(groupId)
         update(context, groupId) { group ->
             if (group.windows.any { it.panel }) return@update group
-            val panel = FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true)
+            val panel =
+                FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true, tabId = cardTab)
             group.copy(windows = group.windows + panel, sourcesRead = true)
         }
     }

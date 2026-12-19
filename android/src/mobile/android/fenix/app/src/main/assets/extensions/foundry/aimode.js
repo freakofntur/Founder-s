@@ -31,7 +31,14 @@
     return;
   }
   if (params.get("foundry") === "panel") {
-    isolatePanel();
+    // Opened by the app the moment a search starts, beside the AI answer (2026-12-19: Google's AI Mode takes ~15 s
+    // to start answering, and the card waited on it): this page says whether Google has a card (K) and gives the
+    // search's first result, in a few seconds.
+    const probe = params.get("foundry-probe") === "1";
+    isolatePanel(probe);
+    if (probe) {
+      reportTop("page", topPages);
+    }
     return;
   }
   if (params.get("udm") === "14") {
@@ -466,41 +473,8 @@
     let answerLooked = false;
     let topOutline = "";
     const google = "https://www.google.com/search?";
-    look("page", [
-      {
-        name: "google",
-        address: google + "q=" + encodeURIComponent(q),
-        find: async doc => {
-          // The top of the page is complete once its first web result has arrived.
-          if (!firstWebResult(doc)) {
-            return [];
-          }
-          if (!answerLooked) {
-            answerLooked = true;
-            // Google's own title, site, snippet and thumbnail of its first result, shown at once in U1's window as a
-            // card while the result's address is still being looked up (Speed lab, 2026-12-13: the window loading
-            // the whole site was 3.6 s of 7.8 s). Taken as Google shows them, never written by Foundry.
-            const card = topCard(doc);
-            if (card) {
-              browser.runtime.sendNativeMessage("foundry", { type: "top-card", query: q, ...card });
-            }
-            topOutline = outlineTop(doc);
-            savePage(q + " all", doc);
-            const area = answerArea(doc);
-            if (area) {
-              browser.runtime.sendNativeMessage("foundry", {
-                type: "panel",
-                url: google + "foundry=panel&q=" + encodeURIComponent(q),
-                title: area.title,
-                words: area.words,
-                snapshot: answerSnapshot(doc),
-              });
-            }
-          }
-          return orGiveUp(topPages)(doc);
-        },
-      },
-    ]);
+    // The first result and Google's own card come from the card page the app opens beside this one (isolatePanel's
+    // probe), which loads in seconds; this page's own read of Google's results waited on the AI answer (2026-12-19).
     // Videos: Google's results on youtube.com (U0l0), real videos first (videoFirst). YouTube's own results page
     // can't be read this way: it answers a page's background request with "No results found" (2026-12-10).
     look("video", [
@@ -773,7 +747,11 @@
   function notAnAnswer(text) {
     // A strip can open with a "Live" badge and when it was updated (2026-12-10: "Live Updated 3:35 am What people are
     // saying…", a sports search).
-    const heading = text.replace(/^(•\s*)?Live\s+(Updated\s+[\d:.]+\s*([ap]\.?m\.?)?\s*)?/i, "");
+    // On the live page (the card page opened with the search, 2026-12-19) a strip can also open with its hidden
+    // feedback label: "Choose what you’re giving feedback on Short videos…".
+    const heading = text
+      .replace(/^Choose what you(['’]| a)re giving feedback on\s*/i, "")
+      .replace(/^(•\s*)?Live\s+(Updated\s+[\d:.]+\s*([ap]\.?m\.?)?\s*)?/i, "");
     return /^(•\s*)?(An AI Overview|AI Overview|AI Mode|Thinking|People also|Things to know|You may also|Related searches|Images|Short videos|Videos|Top stories|News|Discussions|Perspectives|What people are saying|Word Coach|Sponsored|Ads\b|Results in\b)/i.test(
       heading,
     );
@@ -1045,7 +1023,7 @@
    * U1 when Google has an answer of its own: its "All" page with everything hidden but that answer (a clock, a
    * converter, a knowledge panel), which stays Google's live element, so widgets keep working.
    */
-  function isolatePanel() {
+  function isolatePanel(probe = false) {
     // Everything that isn't the answer, or on the way down to it, is hidden by one rule, so parts Google adds later
     // (more results as you scroll) stay hidden too.
     const style = document.createElement("style");
@@ -1060,6 +1038,16 @@
       const blocks = answerBlocks(document);
       if (!blocks) {
         return;
+      }
+      if (!marked && probe) {
+        const text = blocks.map(visibleText).join(" ");
+        browser.runtime.sendNativeMessage("foundry", {
+          type: "panel",
+          url: location.href,
+          title: text.slice(0, 80),
+          words: text.split(" ").length,
+          snapshot: "",
+        });
       }
       marked = true;
       for (const block of blocks) {
@@ -1076,9 +1064,26 @@
     // The page fills in as it loads, and Google may redraw parts of it: mark again for a while.
     const timer = setInterval(mark, 600);
     setTimeout(() => clearInterval(timer), 30000);
+    // No card once the page has loaded and its first result is there: the app closes this tab.
+    if (probe) {
+      const none = () => {
+        // Looked for once more first, so a card that came with the first result isn't missed.
+        mark();
+        if (!marked && firstWebResult(document)) {
+          browser.runtime.sendNativeMessage("foundry", { type: "panel-none" });
+        } else if (!marked) {
+          setTimeout(none, 1500);
+        }
+      };
+      // Usually soon after the page has come (its first result is there); at the latest at 12 s, below.
+      setTimeout(none, 3000);
+    }
     // Found nothing to keep: say what the page has above its first result, and keep a copy for testing on the Mac.
     setTimeout(() => {
       if (!marked) {
+        if (probe) {
+          browser.runtime.sendNativeMessage("foundry", { type: "panel-none" });
+        }
         browser.runtime.sendNativeMessage("foundry", { type: "aimode-debug", info: { panel: "not found", top: outlineTop(document) } });
         savePage("panel_live", document);
       }
