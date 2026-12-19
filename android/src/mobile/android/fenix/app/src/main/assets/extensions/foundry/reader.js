@@ -292,18 +292,25 @@
   const MAX_READS = 3;
   let reads = 0;
 
-  /** The question bubble of the AI answer: the last text on the page that is exactly the query. */
-  function questionElement(query) {
+  /** Every text on the page that is exactly the query, outside links: the question bubble is one of them. */
+  function questionElements(query) {
     const wanted = query.trim().toLowerCase();
-    let last = null;
+    const found = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       // The bubble is the query on its own, not the same word inside the answer's sentences ("A duck is…").
-      if (node.data.trim().toLowerCase() === wanted && node.parentElement && !besideWords(node.parentElement)) {
-        last = node.parentElement;
+      // Nor a source card titled the same ("How to Fold A Fitted Sheet", a YouTube card under the answer): L0 showed
+      // the cards and no answer (owner, 2026-12-19: "the reader mode for ai answer is tripping"). Cards are links.
+      if (
+        node.data.trim().toLowerCase() === wanted &&
+        node.parentElement &&
+        !node.parentElement.closest("a[href]") &&
+        !besideWords(node.parentElement)
+      ) {
+        found.push(node.parentElement);
       }
     }
-    return last;
+    return found;
   }
 
   /**
@@ -312,8 +319,8 @@
    */
   function aiAnswer() {
     const query = params.get("q") || "";
-    const question = query && questionElement(query);
-    if (!question) {
+    const candidates = query ? questionElements(query) : [];
+    if (candidates.length === 0) {
       return null;
     }
     // Climb from the question to the biggest block that still holds only this conversation: stop below the block that
@@ -323,9 +330,23 @@
     const outside = el =>
       !!el.querySelector('textarea, input[type="text"], [role="navigation"]') ||
       el.querySelectorAll('a[href*="udm="]').length >= 3;
-    let turn = question;
-    while (turn.parentElement && turn.parentElement !== document.body && !outside(turn.parentElement)) {
-      turn = turn.parentElement;
+    const climb = from => {
+      let el = from;
+      while (el.parentElement && el.parentElement !== document.body && !outside(el.parentElement)) {
+        el = el.parentElement;
+      }
+      return el;
+    };
+    // A source card can carry the query word for word as its title; its block is only the cards. The question
+    // bubble's block is the whole conversation, the biggest of them.
+    let question = candidates[candidates.length - 1];
+    let turn = climb(question);
+    for (const other of candidates) {
+      const block = climb(other);
+      if (block.innerText.length > turn.innerText.length) {
+        question = other;
+        turn = block;
+      }
     }
     if (turn === question || turn.innerText.length < question.textContent.length + 120) {
       return null;
@@ -937,6 +958,9 @@
 
   /** The AI answer came in after the reading view opened, and nobody has touched it: look again for its passage. */
   function rePick() {
+    if (AI_MODE) {
+      return;
+    }
     const root = cover ? coverPage : document.body;
     const passage = cover ? bestPassage(root) : bestPassage(root, b => !!b.closest("[data-fk]") && b.getClientRects().length > 0);
     const before = root?.querySelector("[data-foundry-passage]");
@@ -1301,7 +1325,9 @@
     removeCurtain();
     goToElement(from);
     styleAnchor = from;
-    if (!from && !jumped) {
+    // L0 opens at the top of the AI answer: its own source cards hold the very snippets a passage is matched against,
+    // and it jumped to them, past the answer (owner, 2026-12-19: "the reader mode for ai answer is tripping").
+    if (!AI_MODE && !from && !jumped) {
       jumped = true;
       const passage = bestPassage(document.body, b => !!b.closest("[data-fk]") && b.getClientRects().length > 0);
       if (passage) {

@@ -77,7 +77,11 @@
     try {
       const url = new URL(href, location.href);
       if (isGoogleHost(url.hostname) && url.pathname === "/url") {
-        return url.searchParams.get("q") || url.searchParams.get("url");
+        // Some of Google's "/url" links hide the address as a code ("url=CAES…", 2026-12-19, "levitation" on the
+        // owner's phone: U2 showed Google's link, not the site): only a real address counts; [realAddress] follows
+        // the others.
+        const wrapped = [url.searchParams.get("q"), url.searchParams.get("url")].find(v => /^https?:\/\//.test(v || ""));
+        return wrapped || null;
       }
       return url.href;
     } catch (e) {
@@ -1288,9 +1292,15 @@
 
   /** A result link's real address: Google's "/goto" redirect followed, its "/url" wrapper taken off. */
   function realAddress(href) {
-    return /^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href)
-      ? followGoto(new URL(href, location.href).href)
-      : Promise.resolve(unwrap(href));
+    if (/^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href)) {
+      return followGoto(new URL(href, location.href).href);
+    }
+    const plain = unwrap(href);
+    // A "/url" link whose address is a code: followed like "/goto".
+    if (!plain && /^\/url\?|^https:\/\/www\.google\.[a-z.]+\/url\?/.test(href)) {
+      return followGoto(new URL(href, location.href).href);
+    }
+    return Promise.resolve(plain);
   }
 
   /** Google's top results that are plain pages (not Google's own, not videos or pictures). */
@@ -1358,7 +1368,8 @@
         break;
       }
       // Only Google's redirects cost a request; at most three per page.
-      if (/^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href) && ++followed > 3) {
+      const costs = /^\/goto\?|^https:\/\/www\.google\.[a-z.]+\/goto\?/.test(href) || (/\/url\?/.test(href) && !unwrap(href));
+      if (costs && ++followed > 3) {
         break;
       }
       let url;

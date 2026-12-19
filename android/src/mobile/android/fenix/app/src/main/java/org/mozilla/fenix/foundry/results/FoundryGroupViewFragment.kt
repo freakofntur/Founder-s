@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +52,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -206,6 +208,14 @@ class FoundryGroupViewFragment : DialogFragment() {
     private var frozen by mutableStateOf(false)
     private val pictures = mutableStateMapOf<String, ImageBitmap>()
 
+    /**
+     * A page can only draw in one place, but U2's stack shows pages that also have their own place (U1u1, U1l1, U3):
+     * the window shown last takes the page ([pageOwners], by tab id, holds who has it), and [pageViews] the page view
+     * that draws it now, which lets go when another takes it.
+     */
+    private val pageOwners = mutableStateMapOf<String, Any>()
+    private val pageViews = mutableMapOf<String, EngineView>()
+
     /** How far a back swipe has gone (0 to 1); the panel shrinks with it, like Android's predictive back. */
     private var backDrag by mutableFloatStateOf(0f)
 
@@ -321,6 +331,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 openAtStart = false,
                                 // U2 alone is landscape, like L0; the other U windows stay portrait (owner).
                                 wideAt = FoundryRows.UPPER_OPENING,
+                                // U2 is the master result: the best results, one under the other (owner, 2026-12-19).
+                                wide = { isShown, modifier -> MasterWindow(search, tabs, isShown, modifier) },
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
@@ -371,7 +383,10 @@ class FoundryGroupViewFragment : DialogFragment() {
     ) {
         val tabId = window?.tabId
         if (tabId != null) {
-            SideEffect { if (isShown) shownTabs += tabId else shownTabs -= tabId }
+            // A page can sit in two windows (U2's stack and its own place), so each window says only for itself.
+            val me = remember { Any() }
+            SideEffect { if (isShown) shownTabs[me] = tabId else shownTabs -= me }
+            DisposableEffect(me) { onDispose { shownTabs -= me } }
         }
         WindowCard(
             window = window,
@@ -396,6 +411,8 @@ class FoundryGroupViewFragment : DialogFragment() {
                 show = isShown && pagesAllowed,
                 picture = if (frozen) w.tabId?.let { pictures[it] } else null,
                 liveViews = liveViews,
+                pageOwners = pageOwners,
+                pageViews = pageViews,
                 // A tap opens the page, or does what the caller asks (U0's windows open U0's own view).
                 onTap = { tabId -> onTap?.invoke() ?: openPage(tabId) },
                 onLongPress = { tabId -> menuFor = tabId },
@@ -498,6 +515,70 @@ class FoundryGroupViewFragment : DialogFragment() {
         }
     }
 
+    /**
+     * U2, the master result (owner, 2026-12-19): the search's best results one under the other, U2a, U2b, U2c…, in the
+     * order their pages finish loading (whichever loads first is U2a; ideally Google's own answer, not forced). They
+     * are the first result or Google's answer box (U2's own window), the first video (U1l1), the first picture (U1u1)
+     * and the AI answer's best page after it (U3); kinds the search has none of are left out.
+     *
+     * All of them start loading as soon as U2 is shown. A result that finishes later joins at the bottom, so the one
+     * being read never moves. Up and down swipes move through the stack (its dots down the right edge); sideways swipes
+     * move the U row. Until one has loaded, U2's own window shows (still loading).
+     */
+    @Composable
+    private fun MasterWindow(search: FoundrySearchGroup, tabs: FoundryGroupTabs?, isShown: Boolean, modifier: Modifier) {
+        val context = LocalContext.current
+        val rows = search.rows(tabs)
+        val media = search.mediaRows(tabs)
+        val candidates =
+            listOfNotNull(
+                rows.upper.getOrNull(FoundryRows.UPPER_OPENING),
+                media.lower.getOrNull(MEDIA_OPENING),
+                media.upper.getOrNull(MEDIA_OPENING),
+                rows.upper.getOrNull(FoundryRows.UPPER_OPENING + 1),
+            ).filter { it.role != FoundryWindow.Role.MEDIA }.distinctBy { it.key }
+        val order = remember(groupId) { stackOrders.getOrPut(groupId) { mutableStateListOf() } }
+        // Every result in the stack loads at once (not only the one on screen), so the order shows which was first.
+        val keys = candidates.map { it.key }
+        LaunchedEffect(isShown && pagesAllowed, keys) {
+            if (!(isShown && pagesAllowed)) return@LaunchedEffect
+            context.components.core.store.flow().first { it.restoreComplete }
+            candidates.forEach { FoundrySearchGroups.ensureTab(context, groupId, it) }
+        }
+        val ids = candidates.associate { it.key to it.tabId }
+        LaunchedEffect(ids) {
+            context.components.core.store.flow().collect { state ->
+                ids.forEach { (key, id) ->
+                    val tab = id?.let { state.findTab(it) } ?: return@forEach
+                    val content = tab.content
+                    val loaded = content.firstContentfulPaint || (!content.loading && content.progress >= FULLY_LOADED)
+                    if (key !in order && tab.engineState.engineSession != null && loaded) order += key
+                }
+            }
+        }
+        val byKey = candidates.associateBy { it.key }
+        val stack = order.mapNotNull { byKey[it] }.ifEmpty { candidates.take(1) }
+        if (stack.isEmpty()) {
+            Window(null, isShown, search.query, modifier)
+            return
+        }
+        val state = rememberPagerState { stack.size }
+        val shown by mostlyVisible(state)
+        Box(modifier = modifier) {
+            UpDownRow(state = state, modifier = Modifier.fillMaxSize()) { i ->
+                Window(stack.getOrNull(i), isShown && i in shown, search.query, Modifier.fillMaxSize())
+            }
+            if (stack.size > 1) {
+                VerticalDots(
+                    state = state,
+                    count = stack.size,
+                    shown = shown,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = DOTS_INSET),
+                )
+            }
+        }
+    }
+
     /** Closes the panel with its animation (tap outside, Back). */
     private fun close() {
         mediaOpenFor = null
@@ -507,13 +588,13 @@ class FoundryGroupViewFragment : DialogFragment() {
 
     /** The group's tabs, the windows on screen, and tabs never to unload (the AI answer), for [unloadHiddenPages]. */
     private var groupTabIds: List<String> = emptyList()
-    private val shownTabs = mutableSetOf<String>()
+    private val shownTabs = mutableMapOf<Any, String>()
     private var keepLoaded: List<String> = emptyList()
 
     /** The closing animation has finished: go, and let go of the pages nobody is looking at. */
     private fun closed() {
         val app = requireContext().applicationContext
-        val unload = groupTabIds - shownTabs - keepLoaded.toSet()
+        val unload = groupTabIds - shownTabs.values.toSet() - keepLoaded.toSet()
         dismissAllowingStateLoss()
         // After the panel's page views have let go of their pages.
         Handler(Looper.getMainLooper()).postDelayed({ unloadHiddenPages(app, unload) }, UNLOAD_DELAY_MS)
@@ -541,6 +622,7 @@ class FoundryGroupViewFragment : DialogFragment() {
         liveViews.forEach { (view, id) -> pageBitmap(view)?.let { saveThumbnail(requireContext(), id, it) } }
         liveViews.keys.toList().forEach { it.release() }
         liveViews.clear()
+        pageViews.clear()
         FoundrySearchGroups.goLive(requireContext(), groupId, tabId)
         requireComponents.useCases.tabsUseCases.selectTab(tabId)
         // The selection watcher misses it when this tab was already the selected one.
@@ -572,6 +654,12 @@ class FoundryGroupViewFragment : DialogFragment() {
     private companion object {
         /** U0's rows open on the answer's own first image and video; Google Images and YouTube are one swipe back. */
         const val MEDIA_OPENING = 1
+
+        /** Each search's U2 stack, as the keys of its results in the order they loaded (kept while the app runs). */
+        val stackOrders = HashMap<String, androidx.compose.runtime.snapshots.SnapshotStateList<String>>()
+
+        /** A page's load progress when it has finished. */
+        const val FULLY_LOADED = 100
 
         /** The group whose U1 view was open when the panel left for a Page, so Back reopens it there. */
         var mediaOpenFor: String? = null
@@ -633,10 +721,12 @@ private fun GroupView(
     landscapeUpper: Boolean = false,
     /** The one U window shown landscape, full width, like L0 (U2, owner 2026-12-19); -1 for none. */
     wideAt: Int = -1,
+    /** What the wide window shows instead of its own page (U2's stack of best results), or null. */
+    wide: (@Composable (isShown: Boolean, modifier: Modifier) -> Unit)? = null,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     if (!landscapeUpper && wideAt >= 0 && rows.upper.size > wideAt) {
-        SplitGroupView(groupId, rows, status, wideAt, lowerOpening, openAtStart, query, onSubmit, window)
+        SplitGroupView(groupId, rows, status, wideAt, lowerOpening, openAtStart, query, onSubmit, wide, window)
         return
     }
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
@@ -743,6 +833,7 @@ private fun SplitGroupView(
     openAtStart: Boolean,
     query: String,
     onSubmit: (String) -> Unit,
+    wide: (@Composable (isShown: Boolean, modifier: Modifier) -> Unit)?,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     val context = LocalContext.current
@@ -814,7 +905,12 @@ private fun SplitGroupView(
             Box(modifier = Modifier.fillMaxWidth().height(upperHeight)) {
                 WindowRow(state = outer, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { part ->
                     when (part) {
-                        widePage -> window(rows.upper[wideAt], wideAt in shown, Modifier.fillMaxSize())
+                        widePage ->
+                            if (wide != null) {
+                                wide(wideAt in shown, Modifier.fillMaxSize())
+                            } else {
+                                window(rows.upper[wideAt], wideAt in shown, Modifier.fillMaxSize())
+                            }
                         // U0 and U1 fill the screen together: a plain pair, not a row of its own, so every swipe
                         // on them moves the U row.
                         beforePage -> Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
@@ -888,6 +984,110 @@ private fun NestedPairs(state: PagerState, pairWidth: Dp, page: @Composable (Int
         page = page,
     )
 }
+
+/** [RowDots] down a line: tap one to jump there, slide along them to scrub. */
+@Composable
+private fun VerticalDots(state: PagerState, count: Int, shown: Set<Int>, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val slot = with(LocalDensity.current) { (DOT_SIZE + DOT_GAP).toPx() }
+    val gap = with(LocalDensity.current) { DOT_GAP.toPx() }
+    fun indexAt(y: Float, height: Int): Int {
+        val start = (height - (count * slot - gap)) / 2
+        return ((y - start) / slot).toInt().coerceIn(0, count - 1)
+    }
+    Column(
+        modifier =
+            modifier
+                .width(DOT_TOUCH_HEIGHT)
+                .clip(RoundedCornerShape(50))
+                .background(OVER_PAGE_SCRIM)
+                .pointerInput(count, state) {
+                    detectTapGestures { at -> scope.launch { state.animateScrollToPage(indexAt(at.y, size.height)) } }
+                }
+                .pointerInput(count, state) {
+                    detectVerticalDragGestures { change, _ ->
+                        change.consume()
+                        val i = indexAt(change.position.y, size.height)
+                        if (i != state.currentPage) scope.launch { state.scrollToPage(i) }
+                    }
+                }
+                .padding(vertical = DOT_END),
+        verticalArrangement = Arrangement.spacedBy(DOT_GAP, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        repeat(count) { i ->
+            val color = if (i in shown) Color.White else Color.White.copy(alpha = DIM_DOT_ALPHA)
+            Box(modifier = Modifier.size(DOT_SIZE).clip(CircleShape).background(color))
+        }
+    }
+}
+
+/**
+ * A row that turns up and down, one window per swipe: U2's stack of best results (owner, 2026-12-19; U0's pictures and videos before).
+ * Up-and-down drags turn it ([upDownSwipes] on parts Compose draws, [SidewaysSwipeFrame] on live pages); sideways drags
+ * move the row it sits in.
+ */
+@Composable
+private fun UpDownRow(state: PagerState, modifier: Modifier, page: @Composable (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val parent = LocalRowDrag.current
+    val rowDrag = remember(state, parent) {
+        FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent, vertical = true)
+    }
+    CompositionLocalProvider(LocalRowDrag provides rowDrag) {
+        VerticalPager(
+            state = state,
+            modifier = modifier.upDownSwipes(rowDrag),
+            pageSize = PageSize.Fill,
+            pageSpacing = GAP,
+            beyondViewportPageCount = 1,
+            userScrollEnabled = false,
+        ) { i -> page(i) }
+    }
+}
+
+/** Turns an up-and-down row by up-and-down drags on the parts Compose draws (see [sidewaysSwipes]). */
+private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag): Modifier =
+    pointerInput(rowDrag) {
+        val owner = Any()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            rowDrag.down()
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var total = Offset.Zero
+            var upDown = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val delta = change.positionChange()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (!upDown) {
+                        total += delta
+                        val ratio = FoundryRowDrag.SIDEWAYS_RATIO
+                        if (abs(total.y) > viewConfiguration.touchSlop && abs(total.y) > abs(total.x) * ratio) {
+                            // A page's frame may already be turning the row: then leave this swipe to it.
+                            if (!rowDrag.begin(owner)) return@awaitEachGesture
+                            upDown = true
+                            rowDrag.drag(owner, total.y - delta.y)
+                        } else if (abs(total.x) > viewConfiguration.touchSlop) {
+                            // Sideways: the row this one sits in takes it.
+                            return@awaitEachGesture
+                        }
+                    }
+                    if (upDown) {
+                        rowDrag.drag(owner, delta.y)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } finally {
+                if (upDown) rowDrag.end(owner, tracker.calculateVelocity().y)
+            }
+        }
+    }
 
 /** What the search is doing ("Reading Google's AI answer… 7 sources so far"), laid over the windows. */
 @Composable
@@ -1452,6 +1652,8 @@ private fun WindowPage(
     show: Boolean,
     picture: ImageBitmap?,
     liveViews: MutableMap<EngineView, String>,
+    pageOwners: MutableMap<String, Any>,
+    pageViews: MutableMap<String, EngineView>,
     onTap: (tabId: String) -> Unit,
     onLongPress: (tabId: String) -> Unit,
 ) {
@@ -1506,10 +1708,17 @@ private fun WindowPage(
             .collectLatest { loading ->
                 if (loading == false) {
                     delay(THUMBNAIL_DELAY_MS)
-                    pageBitmap(view)?.let { saveThumbnail(context, liveId, it) }
+                    if (pageViews[liveId] === view) pageBitmap(view)?.let { saveThumbnail(context, liveId, it) }
                 }
             }
     }
+    // The window shown last takes the page; one that is only composed (a neighbour) takes it if nobody has it.
+    val me = remember { Any() }
+    LaunchedEffect(liveId, show) {
+        if (show || pageOwners[liveId] == null) pageOwners[liveId] = me
+    }
+    DisposableEffect(liveId) { onDispose { if (pageOwners[liveId] === me) pageOwners -= liveId } }
+    val mine = pageOwners[liveId] === me
     val rowDrag = LocalRowDrag.current
     key(current) {
         AndroidView(
@@ -1520,16 +1729,22 @@ private fun WindowPage(
                 // clipping and fade, so pages drew outside the panel's edge and stayed solid while it closed.
                 (view.asView() as? ViewGroup)?.children?.filterIsInstance<GeckoView>()?.firstOrNull()
                     ?.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
-                try {
-                    view.render(current)
-                } catch (e: IllegalStateException) {
-                    // Still shown by another view; it shows here the next time this window is shown.
-                }
                 liveViews[view] = liveId
                 liveView = view
                 SidewaysSwipeFrame(viewContext, rowDrag).apply { addView(view.asView()) }
             },
             update = { frame ->
+                val view = frame.getChildAt(0) as? EngineView
+                if (view != null && mine && pageViews[liveId] !== view) {
+                    // The other window lets go first: a page draws in one view at a time.
+                    pageViews.remove(liveId)?.release()
+                    try {
+                        view.render(current)
+                        pageViews[liveId] = view
+                    } catch (e: IllegalStateException) {
+                        // Still held elsewhere; it shows here the next time this window is shown.
+                    }
+                }
                 frame.rowDrag = rowDrag
                 frame.onTap = { onTap(liveId) }
                 frame.onLongPress = { onLongPress(liveId) }
@@ -1537,11 +1752,14 @@ private fun WindowPage(
             onRelease = { frame ->
                 (frame.getChildAt(0) as? EngineView)?.let {
                     liveViews -= it
+                    if (pageViews[liveId] === it) pageViews -= liveId
                     it.release()
                 }
             },
         )
     }
+    // Its page is shown in another window now (U2's stack): say what it is instead of a blank page.
+    if (!mine && picture == null) Placeholder(window = window, text = label(window))
     if (picture != null) {
         Image(
             bitmap = picture,
