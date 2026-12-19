@@ -741,6 +741,48 @@ private const val LOWER_ASPECT = 0.75f
 
 private val GAP = 4.dp
 
+/** How much of the next U window shows at the right edge, so U2 and K say there is more. */
+private val PEEK = 32.dp
+
+/** Where the line between the U and L rows has been dragged to, from its default (U2's height); kept while the app runs. */
+private val dividerShift = mutableStateOf(0.dp)
+
+/** How far the line may be dragged from its default, as last laid out. */
+private val shiftLimits = mutableStateOf(-1000.dp..1000.dp)
+
+/** Neither row gets smaller than this when the line between them is dragged. */
+private val MIN_ROW_HEIGHT = 120.dp
+
+/**
+ * Drags the line between the U and L rows: a press within [DIVIDER_TOUCH] (plus a margin) of the line, just below
+ * the U row ([upper] high), moves it with the finger. Read here, on the whole view, which doesn't move.
+ */
+private fun Modifier.dividerDrag(upper: State<Dp>): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val line = upper.value.toPx() + GAP.toPx()
+            val reach = DIVIDER_TOUCH.toPx() / 2 + 6.dp.toPx()
+            if (abs(down.position.y - (line + DIVIDER_TOUCH.toPx() / 2)) > reach) return@awaitEachGesture
+            down.consume()
+            // The line goes where the finger is, counted from where the drag began: no step can be lost on the way.
+            val startShift = dividerShift.value
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                // The lift counts too: on a busy phone a whole drag can arrive as one move and the lift.
+                val limits = shiftLimits.value
+                dividerShift.value =
+                    (startShift + (change.position.y - down.position.y).toDp()).coerceIn(limits.start, limits.endInclusive)
+                change.consume()
+                if (!change.pressed) break
+            }
+        }
+    }
+
+/** The strip that takes the drag on the line between the rows. */
+private val DIVIDER_TOUCH = 14.dp
+
 /**
  * Space from the panel's edge to a row's windows. It equals the gap between windows, so the neighbouring windows sit
  * exactly at the panel's edges and don't show (owner, 2026-12-01: no slivers at the edges).
@@ -949,16 +991,22 @@ private fun SplitGroupView(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val landscape = minOf((maxWidth - EDGE * 2) * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
-        val pairWidth = (maxWidth - EDGE * 2 - GAP) / 2
-        val tall = maxHeight - (landscape + SEARCH_OVER_L0) - GAP
-        // The U row is landscape-tall on U2, tall elsewhere. It changes once the row has settled, not during the swipe:
-        // resizing the live pages under the finger made Android cancel the touch and the swipe stopped.
-        val upperHeight by animateDpAsState(
-            targetValue = if (outer.settledPage == widePage || outer.settledPage == cardPage) landscape else tall,
-            label = "U row height",
-        )
+    val currentUpper = remember { mutableStateOf(0.dp) }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().dividerDrag(currentUpper)) {
+        // Each part of the U row is a little narrower than the screen, so the next one shows at the right edge and says
+        // there is more (owner, 2026-12-19: "|[=u2=][|").
+        val pageWidth = maxWidth - EDGE * 2 - PEEK
+        val landscape = minOf(pageWidth * LOWER_ASPECT, maxHeight * MAX_LOWER_HEIGHT_FRACTION)
+        val pairWidth = (pageWidth - GAP) / 2
+        // One height for the whole U row, U2's, whichever part is on screen (owner, 2026-12-19: "make all u series the
+        // same height as u2"); the divider under it moves it, at the L row's expense or gain.
+        var shift by dividerShift
+        val upperHeight = (landscape + shift).coerceIn(MIN_ROW_HEIGHT, maxHeight - MIN_ROW_HEIGHT - SEARCH_OVER_L0)
+        // Where the line is, and how far it may go, for the drag (which clamps as it goes).
+        SideEffect {
+            currentUpper.value = upperHeight
+            shiftLimits.value = (MIN_ROW_HEIGHT - landscape)..(maxHeight - MIN_ROW_HEIGHT - SEARCH_OVER_L0 - landscape)
+        }
         val outerShown by mostlyVisible(outer)
         val afterShown by mostlyVisible(afterRow)
         val shown =
@@ -970,7 +1018,7 @@ private fun SplitGroupView(
             }
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
             Box(modifier = Modifier.fillMaxWidth().height(upperHeight)) {
-                WindowRow(state = outer, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { part ->
+                WindowRow(state = outer, pageSize = PageSize.Fixed(pageWidth), modifier = Modifier.fillMaxSize()) { part ->
                     when (part) {
                         cardPage -> window(rows.upper[cardAt], cardAt in shown, Modifier.fillMaxSize())
                         widePage ->
@@ -1000,6 +1048,20 @@ private fun SplitGroupView(
                     shown = shown,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
                     jump = ::jump,
+                )
+            }
+            // The line between the U and L rows: drag it to make one bigger and the other smaller (owner, 2026-12-19).
+            // The drag is read on the whole view (dividerDrag), which stays put: the line itself moves with the finger.
+            Box(
+                modifier = Modifier.fillMaxWidth().height(DIVIDER_TOUCH),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = DIM_DOT_ALPHA)),
                 )
             }
             if (rows.lower.isNotEmpty()) {

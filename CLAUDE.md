@@ -399,6 +399,9 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   in U2 scrolls; at its end the swipe moves to the next item. U1 rows: U1x0 Google Images/YouTube, U1x1 its top result,
   then the AI's in answer order. Tiles show the real page at phone width shrunk to fit (no reader), colours matched to
   the browser's theme. **Newer instructions override older ones; ask if unsure (owner).**
+- **U row layout (owner, 2026-12-19, evening):** every U window has U2's height (landscape, LOWER_ASPECT of the page
+  width); each U part is PEEK (32 dp) narrower than the screen so the next one shows at the right (`|[=U2=][|`); a
+  draggable line between the U and L rows resizes them (kept while the app runs).
 - **The three kinds of results (owner's model, 2026-12-19):**
   1. **Google's own pages, conditioned by Foundry:** U0 (Google results), L0 (AI answer), U1u0 (Google Images),
      U1l0 (Google Videos).
