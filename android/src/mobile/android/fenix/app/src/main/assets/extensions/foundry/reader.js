@@ -25,7 +25,8 @@
 
   const APP = "foundryReader";
   /** Tries to reach the app, waiting a little longer each time (about 45 s in all) in case it is still getting ready. */
-  const MAX_TRIES = 9;
+  // A tab that isn't a window never hears from the app: 6 tries (about 15 s) instead of 9 (45 s) (audit item 6).
+  const MAX_TRIES = 6;
 
   let article; // undefined: not read yet; null: not an article
   let cover = null;
@@ -130,8 +131,9 @@
    * too long is given up and the page fetched again past the cache (seen on the emulator: blank windows, 2026-12-09).
    */
   async function fetchPage() {
-    // Past the cache straight away: waiting on the stopped page's cache entry cost ~4 s on the emulator.
-    for (const [cache, ms] of [["no-store", 12000]]) {
+    // Past the cache straight away: waiting on the stopped page's cache entry cost ~4 s on the emulator. "reload" (not
+    // "no-store") still keeps what it downloads, so opening the page takes its HTML from the cache (audit item 13).
+    for (const [cache, ms] of [["reload", 12000]]) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), ms);
       try {
@@ -747,8 +749,10 @@
       }
     });
     observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+    const started = Date.now();
     const idle = setInterval(() => {
-      if (Date.now() - lastChange > 8000) {
+      // Still for 8 s, or 3 minutes in all: a page that never stops changing no longer keeps L0 working (audit item 8).
+      if (Date.now() - lastChange > 8000 || Date.now() - started > 180000) {
         observer.disconnect();
         clearInterval(idle);
         action();
@@ -1700,9 +1704,15 @@
     if (!pageMode.watching) {
       pageMode.watching = true;
       let queued = false;
+      let lastMarked = 0;
       const report = () => {
         queued = false;
         tellEdges();
+        // Bars some sites add once the page is scrolled (a back-to-top button, a share bar): hidden as they come.
+        if (wanted && Date.now() - lastMarked > 1000) {
+          lastMarked = Date.now();
+          markBars();
+        }
       };
       window.addEventListener("scroll", () => queued || ((queued = true), requestAnimationFrame(report)), { passive: true });
       window.addEventListener("resize", report, { passive: true });

@@ -1888,11 +1888,16 @@
 
   function tick() {
     const sources = collect();
+    // Only when testing (debug pages on): it runs several patterns over the whole page (audit item 14).
     if (!diagnosed && sources.length === 0 && Date.now() - started > 30000) {
       diagnosed = true;
-      try {
-        diagnose();
-      } catch (e) {}
+      savePage.wanted?.then(on => {
+        if (on === true) {
+          try {
+            diagnose();
+          } catch (e) {}
+        }
+      });
     }
     stillTicks = sources.length === lastCount ? stillTicks + 1 : 0;
     lastCount = sources.length;

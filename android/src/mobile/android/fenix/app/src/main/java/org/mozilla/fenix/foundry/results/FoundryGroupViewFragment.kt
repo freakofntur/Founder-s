@@ -1883,7 +1883,8 @@ private fun saveThumbnail(context: Context, tabId: String, bitmap: Bitmap) {
 internal fun pageBitmap(view: EngineView): Bitmap? {
     fun find(v: View): TextureView? =
         v as? TextureView ?: (v as? ViewGroup)?.children?.firstNotNullOfOrNull { find(it) }
-    return find(view.asView())?.takeIf { it.isAvailable }?.bitmap
+    // At half size: a thumbnail or the still shown while the panel closes needs no more (audit item 9).
+    return find(view.asView())?.takeIf { it.isAvailable && it.width > 1 }?.let { it.getBitmap(it.width / 2, it.height / 2) }
 }
 
 /** An AI window before it is asked: what you searched, the AI's symbol, and an Ask button. */

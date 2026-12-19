@@ -101,7 +101,14 @@ object FoundryReader {
                         }
 
                         override fun onPortDisconnected(port: Port) {
-                            main.post { if (ports[tabId] === port) ports.remove(tabId) }
+                            main.post {
+                                if (ports[tabId] === port) {
+                                    // Nothing is kept for a tab that's gone (audit item 11).
+                                    ports.remove(tabId)
+                                    wanted.remove(tabId)
+                                    edges.remove(tabId)
+                                }
+                            }
                         }
 
                         override fun onPortMessage(message: Any, port: Port) {

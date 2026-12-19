@@ -78,7 +78,8 @@ object FoundryAiMode {
      * The longest copy of Google's own answer shown as a page of its own (characters). It becomes the window tab's
      * address, which the browser keeps with its tabs; a longer one waits for the live page instead.
      */
-    private const val MAX_COPY_LENGTH = 1_000_000
+    // A copy becomes the tab's address and stays in the saved session until opened (audit item 4): 150 KB at most.
+    private const val MAX_COPY_LENGTH = 150_000
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -151,7 +152,11 @@ object FoundryAiMode {
             },
             onError = { throwable ->
                 Log.e(LOG_TAG, "Couldn't install the AI Mode reader", throwable)
-                main.post { installing = false }
+                // The jobs waiting on it would otherwise run on a later install, opening tabs for old searches.
+                main.post {
+                    installing = false
+                    waiting.clear()
+                }
             },
         )
     }

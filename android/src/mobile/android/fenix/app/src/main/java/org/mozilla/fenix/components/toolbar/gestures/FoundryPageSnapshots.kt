@@ -6,6 +6,7 @@ package org.mozilla.fenix.components.toolbar.gestures
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.LruCache
 import android.view.Gravity
 import android.view.View
@@ -31,6 +32,11 @@ object FoundryPageSnapshots {
 
     private const val MAX_BYTES = 48 * 1024 * 1024
     private const val SCALE = 0.5f
+
+    /** How recent a picture of the same page must be to serve again instead of taking a new one. */
+    private const val REUSE_MS = 600L
+    private var lastCaptureAt = 0L
+    private var lastCaptureKey = ""
 
     private val cache =
         object : LruCache<String, Entry>(MAX_BYTES) {
@@ -66,12 +72,25 @@ object FoundryPageSnapshots {
         }
         val index = tab.content.history.currentIndex
         val url = tab.content.url
+        // A swipe asked twice in the same moment (on its start, then for the switcher's card): the picture just taken
+        // serves both, instead of a second read-back from the screen (audit 2026-12-13, item 5).
+        val fresh = cache.get(key(tab.id, index))?.takeIf {
+            it.url == url && SystemClock.uptimeMillis() - lastCaptureAt < REUSE_MS && lastCaptureKey == key(tab.id, index)
+        }
+        if (fresh != null) {
+            onCaptured(fresh.bitmap)
+            return
+        }
         try {
             engineView.captureThumbnail { bitmap ->
                 val usable = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                 if (usable != null) {
                     runCatching { usable.scale((usable.width * SCALE).toInt(), (usable.height * SCALE).toInt()) }
-                        .onSuccess { small -> cache.put(key(tab.id, index), Entry(url, small)) }
+                        .onSuccess { small ->
+                            cache.put(key(tab.id, index), Entry(url, small))
+                            lastCaptureAt = SystemClock.uptimeMillis()
+                            lastCaptureKey = key(tab.id, index)
+                        }
                 }
                 onCaptured(usable)
             }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -426,6 +427,10 @@ object FoundrySearchGroups {
     fun passageOf(tabId: String): String? =
         state.value?.values?.firstNotNullOfOrNull { g -> g.windows.firstOrNull { it.tabId == tabId } }?.passage
 
+    /** The tabs of every search group's windows: hidden from the address bar's tab switcher (audit item 12). */
+    fun windowTabIds(context: Context): Set<String> =
+        groups(context).value?.values?.flatMapTo(HashSet()) { g -> g.windows.mapNotNull { it.tabId } }.orEmpty()
+
     /** Every remembered group by id, once loaded. */
     fun groups(context: Context): StateFlow<Map<String, FoundrySearchGroup>?> {
         load(context)
@@ -733,12 +738,13 @@ object FoundrySearchGroups {
         val components = app.components
         scope.launch {
             components.core.store.flow().first { it.restoreComplete }
-            combine(components.core.tabGroupRepository.tabGroupDataFlow, components.core.store.flow(), state) {
+            // Only the set of open tabs matters here, not every page-load tick of every tab (audit item 3).
+            val openTabs = components.core.store.flow().map { it.tabs.mapTo(HashSet()) { t -> t.id } }.distinctUntilChanged()
+            combine(components.core.tabGroupRepository.tabGroupDataFlow, openTabs, state) {
                     data,
-                    browser,
+                    open,
                     searches,
                 ->
-                val open = browser.tabs.mapTo(HashSet()) { it.id }
                 data.tabGroups
                     .filter { g ->
                         val isSearch = searches?.containsKey(g.id) == true
@@ -926,6 +932,12 @@ object FoundrySearchGroups {
     }
 
     private fun forget(context: Context, ids: Set<String>) {
+        // Per-search leftovers of a group that is gone (audit item 11).
+        ids.forEach { id ->
+            tops.remove(id)
+            answers.remove(id)
+            answerCopies.remove(id)
+        }
         val remembered = loadPositions(context)
         if (ids.any { remembered.remove(it) != null }) savePositions(context, remembered)
         val all = load(context)

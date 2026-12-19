@@ -119,7 +119,10 @@ class FoundryTabSwitcher(
         cancelAnimation()
         removeOverlay()
         val current = store.state.selectedTab ?: return
-        tabs = store.state.getNormalOrPrivateTabs(current.content.private)
+        // A search's windows (AI Mode, Google Images…) are tabs too, but the tabs view shows each search as one card:
+        // left out here, so the neighbours and the card's place in the tray match what the tray shows.
+        val windows = org.mozilla.fenix.foundry.results.FoundrySearchGroups.windowTabIds(context) - current.id
+        tabs = store.state.getNormalOrPrivateTabs(current.content.private).filter { it.id !in windows }
         currentIndex = tabs.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
         position = currentIndex.toFloat()
         travel = 0f
