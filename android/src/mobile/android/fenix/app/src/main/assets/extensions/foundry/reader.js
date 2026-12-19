@@ -1587,6 +1587,10 @@
         }
         return;
       }
+      if ((mode === "page" || mode === "fit") && !AI_MODE) {
+        pageMode(wanted);
+        return;
+      }
       if (wanted) {
         const restyles = mode !== "cover" && !AI_MODE;
         // Until the reading view is ready, a plain backdrop instead of the page flashing by (owner, 2026-12-06).
@@ -1618,6 +1622,77 @@
         setTimeout(connect, 1000 * tries);
       }
     });
+  }
+
+  /*
+   * Page mode (owner, 2026-12-19: "reader mode is bloating… I just wanted to scroll down the header"): a window shows
+   * the page itself, not a reading view. In a window its bars that stay on screen (a site's header, an app banner) are
+   * hidden and it opens where the article starts, past the header; opened as a Page it is the untouched page at the
+   * same line. "fit" also lays the page out at a phone's width and shrinks it into the window (like other browsers'
+   * preview tiles), instead of at the window's own narrow width.
+   */
+  let pageStyle = null;
+  let pageViewport = null;
+  let pageJumped = false;
+  function pageMode(on) {
+    if (!pageStyle) {
+      pageStyle = document.createElement("style");
+      pageStyle.textContent = ":root[data-foundry-window] [data-foundry-bar] { display: none !important; }";
+      (document.head || document.documentElement).appendChild(pageStyle);
+    }
+    const meta = document.querySelector('meta[name="viewport"]');
+    if (!on) {
+      if (pageViewport !== null && meta) {
+        meta.setAttribute("content", pageViewport);
+        pageViewport = null;
+      }
+      return;
+    }
+    if (mode === "fit" && meta && pageViewport === null) {
+      pageViewport = meta.getAttribute("content") || "";
+      meta.setAttribute("content", "width=" + PHONE_WIDTH);
+    }
+    const tidy = () => {
+      if (!wanted) {
+        return;
+      }
+      markBars();
+      if (!pageJumped && !touched && window.scrollY < 4) {
+        const start = articleStart();
+        if (start) {
+          pageJumped = true;
+          window.scrollTo(0, window.scrollY + start.getBoundingClientRect().top - 8);
+        }
+      }
+    };
+    whenReady(tidy);
+    window.addEventListener("load", () => setTimeout(tidy, 300), { once: true });
+  }
+
+  /** The width a phone lays pages out at, for "fit". */
+  const PHONE_WIDTH = 390;
+
+  /** Bars that stay put at the top or bottom while the page scrolls: a site's header, an "open in app" banner. */
+  function markBars() {
+    for (const el of document.body?.querySelectorAll("*") || []) {
+      const position = getComputedStyle(el).position;
+      if (position !== "fixed" && position !== "sticky") {
+        continue;
+      }
+      const box = el.getBoundingClientRect();
+      if (box.height > 0 && box.height < window.innerHeight * 0.4) {
+        el.setAttribute("data-foundry-bar", "");
+      }
+    }
+  }
+
+  /** Where the article starts: its heading, or the main part of the page. */
+  function articleStart() {
+    const heading = document.querySelector("article h1, main h1, [role=main] h1, h1");
+    if (heading && heading.getBoundingClientRect().height > 0) {
+      return heading;
+    }
+    return document.querySelector("article, main, [role=main]");
   }
 
   connect();

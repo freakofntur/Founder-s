@@ -61,7 +61,7 @@ object FoundryReader {
      * A file `foundry-preview-mode` in the app's files overrides it, for measuring.
      */
     private var previewMode: String? = null
-    private val previewModes = setOf("auto", "lite", "cover", "style")
+    private val previewModes = setOf("auto", "lite", "cover", "style", "page", "fit")
     private var connectivity: ConnectivityManager? = null
 
     /** Shows [tabId]'s page (in [session]) as a reading view, if it is an article, while it sits in a window. */
@@ -165,8 +165,9 @@ object FoundryReader {
     private fun modeNow(): String {
         val chosen = previewMode ?: "auto"
         if (chosen != "auto") return chosen
-        val metered = connectivity?.isActiveNetworkMetered ?: true
-        return if (metered) "lite" else "style"
+        // The page itself, laid out at a phone's width and shrunk into the window, past its header (owner, 2026-12-19:
+        // "reader mode is bloating"; of the reader, the page at the window's width and this, this read best).
+        return "fit"
     }
 
     /** The selected tab is a full-screen Page: it always shows the normal page. */
