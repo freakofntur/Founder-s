@@ -374,12 +374,6 @@ object FoundrySearchGroups {
      */
     private val answerCopies = HashMap<String, String>()
 
-    /**
-     * Each search's card of Google's first result (title, site, snippet, thumbnail, as Google shows them), until the
-     * first-result window's tab is made from it: the window shows it at once, and the site loads only when the window
-     * is opened ([goLive]) (Speed lab 2026-12-13: loading the whole site was 3.6 s of the 7.8 s before it showed).
-     */
-    private val cardCopies = HashMap<String, Pair<String, String>>()
 
     /** How long a search shows that it is still reading Google's answer, at most (sources can come later still). */
     private const val STOP_READING_MS = 200_000L
@@ -497,11 +491,6 @@ object FoundrySearchGroups {
             // A picture or video the quick read couldn't find stays a stand-in that loads only when swiped to (owner,
             // 2026-12-10: U0x1 is found by reading page sources, never by loading U0x0's pages).
             onTopMissing = { kind -> if (kind == FoundrySource.Kind.PAGE) openGoogleBehind(app, groupId) },
-            onCard = { host, title, site, snippet, thumb ->
-                if (title.isNotBlank() && host.isNotBlank()) {
-                    cardCopies[groupId] = host to resultCard(title, site, snippet, thumb)
-                }
-            },
         ) { sources, done ->
             addSources(app, groupId, sources)
             if (done) stopReading(groupId)
@@ -605,19 +594,6 @@ object FoundrySearchGroups {
         return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escape(window.title)}</title>" +
             "<style>html,body{margin:0;height:100%;background:#000}$style</style></head><body>$sign</body></html>"
-    }
-
-    /** A page showing Google's card of a result: its site, title, thumbnail and snippet, as Google wrote them. */
-    private fun resultCard(title: String, site: String, snippet: String, thumb: String): String {
-        val picture = if (thumb.isNotEmpty()) "<img src=\"$thumb\" alt=\"\">" else ""
-        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">" +
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>${escape(title)}</title><style>" +
-            ":root{color-scheme:light dark}body{margin:0;padding:44px 16px 16px;font:18px/1.45 sans-serif;" +
-            "text-align:center;background:Canvas;color:CanvasText}" +
-            ".site{font-size:14px;opacity:.65}h1{font-size:22px;line-height:1.3;margin:6px 0 14px}" +
-            "img{display:block;width:100%;max-height:40vh;object-fit:cover;border-radius:12px;margin:0 0 14px}" +
-            "</style></head><body><div class=\"site\">${escape(site)}</div><h1>${escape(title)}</h1>$picture" +
-            "<p>${escape(snippet)}</p></body></html>"
     }
 
     private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -802,10 +778,8 @@ object FoundrySearchGroups {
         val copy =
             when {
                 window.panel -> answerCopies.remove(groupId)
-                window.filler && window.kind == FoundrySource.Kind.PAGE ->
-                    cardCopies.remove(groupId)?.takeIf { (host, _) ->
-                        Uri.parse(window.url).host.orEmpty().removePrefix("www.").endsWith(host)
-                    }?.second
+                // The first result loads its real page in the window, as the crawler first did (owner, 2026-12-19:
+                // "revert to original plan"; Google's snippet card stood in for it from e92d290 on).
                 else -> videoPicture(window)
             }
         val tabId =
