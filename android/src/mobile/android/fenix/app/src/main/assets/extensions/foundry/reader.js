@@ -1637,7 +1637,14 @@
   function pageMode(on) {
     if (!pageStyle) {
       pageStyle = document.createElement("style");
-      pageStyle.textContent = ":root[data-foundry-window] [data-foundry-bar] { display: none !important; }";
+      // A page whose colours clash with the browser's theme (a white page in dark Foundry) is turned over in a
+      // window, its pictures and videos turned back (owner, 2026-12-19: "make sure their dark or light theme match
+      // the browser").
+      pageStyle.textContent =
+        ":root[data-foundry-window] [data-foundry-bar] { display: none !important; }" +
+        ":root[data-foundry-window][data-foundry-flip] { filter: invert(1) hue-rotate(180deg) !important; }" +
+        ":root[data-foundry-window][data-foundry-flip] :is(img, video, picture, canvas, iframe, svg image," +
+        " [style*='background-image']) { filter: invert(1) hue-rotate(180deg) !important; }";
       (document.head || document.documentElement).appendChild(pageStyle);
     }
     const meta = document.querySelector('meta[name="viewport"]');
@@ -1657,6 +1664,7 @@
         return;
       }
       markBars();
+      matchTheme();
       if (!pageJumped && !touched && window.scrollY < 4) {
         const start = articleStart();
         if (start) {
@@ -1667,6 +1675,24 @@
     };
     whenReady(tidy);
     window.addEventListener("load", () => setTimeout(tidy, 300), { once: true });
+  }
+
+  /** Whether the page's own background is light, by its body's (or the page's) colour; white if it sets none. */
+  function pageIsLight() {
+    for (const el of [document.body, document.documentElement]) {
+      const colour = el && getComputedStyle(el).backgroundColor;
+      const parts = (colour || "").match(/[\d.]+/g);
+      if (parts && parts.length >= 3 && (parts.length < 4 || Number(parts[3]) > 0.5)) {
+        const [r, g, b] = parts.map(Number);
+        return 0.299 * r + 0.587 * g + 0.114 * b > 140;
+      }
+    }
+    return true;
+  }
+
+  function matchTheme() {
+    const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.toggleAttribute("data-foundry-flip", dark === pageIsLight());
   }
 
   /** The width a phone lays pages out at, for "fit". */
