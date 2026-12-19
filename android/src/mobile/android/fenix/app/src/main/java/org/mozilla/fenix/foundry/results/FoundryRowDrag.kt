@@ -76,6 +76,9 @@ class FoundryRowDrag(
      */
     fun down() {
         owner = null
+        // Over a live page in U2's stack only the stack hears the press; a U row left claimed ignored sideways swipes
+        // there (2026-12-19).
+        parent?.down()
     }
 
     /**
@@ -144,6 +147,12 @@ class FoundryRowDrag(
 class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : FrameLayout(context) {
     var onTap: (() -> Unit)? = null
     var onLongPress: (() -> Unit)? = null
+
+    /**
+     * In an up-and-down row (U2's stack): whether the page can't scroll further toward its top (true) or bottom
+     * (false). The page scrolls until then, and the swipe after that moves the row (owner, 2026-12-19).
+     */
+    var pageEdge: ((towardTop: Boolean) -> Boolean)? = null
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -231,7 +240,8 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 if (!decided && drag != null) {
                     val ratio = FoundryRowDrag.SIDEWAYS_RATIO
                     val sideways = abs(dx) > slop && abs(dx) > abs(dy) * ratio
-                    val upDown = drag.vertical && abs(dy) > slop && abs(dy) > abs(dx) * ratio
+                    val upright = abs(dy) > slop && abs(dy) > abs(dx) * ratio
+                    val upDown = drag.vertical && upright && (pageEdge?.invoke(dy > 0) ?: true)
                     val target =
                         when {
                             sideways -> if (drag.vertical) drag.parent else drag
@@ -256,7 +266,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                         target.drag(this, if (alongY) dy else dx)
                         last = if (alongY) event.y else event.x
                         return true
-                    } else if (!drag.vertical && abs(dy) > slop) {
+                    } else if (abs(dy) > slop && (!drag.vertical || upright)) {
                         // Up and down: the page scrolls.
                         decided = true
                     }

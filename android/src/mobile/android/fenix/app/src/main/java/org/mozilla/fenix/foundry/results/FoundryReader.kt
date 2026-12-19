@@ -61,6 +61,16 @@ object FoundryReader {
      * A file `foundry-preview-mode` in the app's files overrides it, for measuring.
      */
     private var previewMode: String? = null
+
+    /** Whether each window's page is scrolled to its top and to its bottom, as its page last said. */
+    private val edges = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Boolean>>()
+
+    /**
+     * Whether [tabId]'s page can't scroll further toward its top ([towardTop]) or its bottom: then an up-and-down swipe
+     * in U2's stack moves the stack instead (owner, 2026-12-19). A page that never said (a picture, a video) can't.
+     */
+    fun atEdge(tabId: String, towardTop: Boolean): Boolean =
+        edges[tabId]?.let { if (towardTop) it.first else it.second } ?: true
     private val previewModes = setOf("auto", "lite", "cover", "style", "page", "fit")
     private var connectivity: ConnectivityManager? = null
 
@@ -104,6 +114,10 @@ object FoundryReader {
                                         ports[other]?.let { post(it, other, wanted[other] == true) }
                                     }
                                 }
+                                return
+                            }
+                            if (json.optString("type") == "edges") {
+                                edges[tabId] = json.optBoolean("top", true) to json.optBoolean("bottom", true)
                                 return
                             }
                             if (json.optString("type") == "reader-result") {

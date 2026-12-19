@@ -530,22 +530,34 @@ class FoundryGroupViewFragment : DialogFragment() {
         val context = LocalContext.current
         val rows = search.rows(tabs)
         val media = search.mediaRows(tabs)
+        // The AI answer's first video (usually U1l2, after YouTube's own top result).
+        val aiVideo = media.lower.drop(MEDIA_OPENING).firstOrNull { it != null && !it.filler && !it.isStandIn }
         val candidates =
             listOfNotNull(
                 rows.upper.getOrNull(FoundryRows.UPPER_OPENING),
                 media.lower.getOrNull(MEDIA_OPENING),
+                aiVideo,
                 media.upper.getOrNull(MEDIA_OPENING),
                 rows.upper.getOrNull(FoundryRows.UPPER_OPENING + 1),
             ).filter { it.role != FoundryWindow.Role.MEDIA }.distinctBy { it.key }
+        // Priority (owner, 2026-12-19): Google's knowledge panel or answer box +2, the AI answer's own video +1, the
+        // rest 0; higher first, and among equals whichever loaded first.
+        fun priority(w: FoundryWindow) = when {
+            w.panel -> 2
+            w.key == aiVideo?.key -> 1
+            else -> 0
+        }
         val order = remember(groupId) { stackOrders.getOrPut(groupId) { mutableStateListOf() } }
         // Every result in the stack loads at once (not only the one on screen), so the order shows which was first.
+        // The tabs opened for them, by key: a window's own record can lag behind.
+        val ensured = remember(groupId) { mutableStateMapOf<String, String>() }
         val keys = candidates.map { it.key }
         LaunchedEffect(isShown && pagesAllowed, keys) {
             if (!(isShown && pagesAllowed)) return@LaunchedEffect
             context.components.core.store.flow().first { it.restoreComplete }
-            candidates.forEach { FoundrySearchGroups.ensureTab(context, groupId, it) }
+            candidates.forEach { ensured[it.key] = FoundrySearchGroups.ensureTab(context, groupId, it) }
         }
-        val ids = candidates.associate { it.key to it.tabId }
+        val ids = candidates.associate { it.key to (it.tabId ?: ensured[it.key]) }
         LaunchedEffect(ids) {
             context.components.core.store.flow().collect { state ->
                 ids.forEach { (key, id) ->
@@ -557,15 +569,44 @@ class FoundryGroupViewFragment : DialogFragment() {
             }
         }
         val byKey = candidates.associateBy { it.key }
-        val stack = order.mapNotNull { byKey[it] }.ifEmpty { candidates.take(1) }
+        val ranked =
+            order.filter { it in byKey }
+                .sortedWith(compareByDescending<String> { priority(byKey.getValue(it)) }.thenBy { order.indexOf(it) })
+        // Until the stack is first moved, it keeps to the priority order as results load; after that a late result joins
+        // at the bottom, so the one being read never jumps away.
+        val shownKeys = remember(groupId) { mutableStateListOf<String>() }
+        var moved by remember(groupId) { mutableStateOf(false) }
+        LaunchedEffect(ranked, moved) {
+            if (!moved) {
+                if (shownKeys.toList() != ranked) {
+                    shownKeys.clear()
+                    shownKeys.addAll(ranked)
+                }
+            } else {
+                shownKeys.removeAll { it !in byKey }
+                ranked.filter { it !in shownKeys }.forEach { shownKeys += it }
+            }
+        }
+        val stack = shownKeys.mapNotNull { byKey[it] }.ifEmpty { candidates.take(1) }
         if (stack.isEmpty()) {
             Window(null, isShown, search.query, modifier)
             return
         }
         val state = rememberPagerState { stack.size }
+        LaunchedEffect(state) {
+            snapshotFlow { state.currentPage > 0 || state.isScrollInProgress }.collect { if (it) moved = true }
+        }
         val shown by mostlyVisible(state)
         Box(modifier = modifier) {
-            UpDownRow(state = state, modifier = Modifier.fillMaxSize()) { i ->
+            UpDownRow(
+                state = state,
+                modifier = Modifier.fillMaxSize(),
+                pageScrolls = { towardTop ->
+                    stack.getOrNull(state.currentPage)
+                        ?.let { it.tabId ?: ensured[it.key] }
+                        ?.let { !FoundryReader.atEdge(it, towardTop) } ?: false
+                },
+            ) { i ->
                 Window(stack.getOrNull(i), isShown && i in shown, search.query, Modifier.fillMaxSize())
             }
             if (stack.size > 1) {
@@ -1028,17 +1069,25 @@ private fun VerticalDots(state: PagerState, count: Int, shown: Set<Int>, modifie
  * move the row it sits in.
  */
 @Composable
-private fun UpDownRow(state: PagerState, modifier: Modifier, page: @Composable (Int) -> Unit) {
+private fun UpDownRow(
+    state: PagerState,
+    modifier: Modifier,
+    /** Whether the page on screen can still scroll toward its top (true) or bottom: then it takes the swipe. */
+    pageScrolls: (towardTop: Boolean) -> Boolean = { false },
+    page: @Composable (Int) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val parent = LocalRowDrag.current
     val rowDrag = remember(state, parent) {
         FoundryRowDrag(state, scope, FLING_DP_PER_S * density, parent, vertical = true)
     }
+    // The swipe handler outlives recompositions; it asks the latest stack.
+    val scrolls by androidx.compose.runtime.rememberUpdatedState(pageScrolls)
     CompositionLocalProvider(LocalRowDrag provides rowDrag) {
         VerticalPager(
             state = state,
-            modifier = modifier.upDownSwipes(rowDrag),
+            modifier = modifier.upDownSwipes(rowDrag) { towardTop -> scrolls(towardTop) },
             pageSize = PageSize.Fill,
             pageSpacing = GAP,
             beyondViewportPageCount = 1,
@@ -1048,7 +1097,7 @@ private fun UpDownRow(state: PagerState, modifier: Modifier, page: @Composable (
 }
 
 /** Turns an up-and-down row by up-and-down drags on the parts Compose draws (see [sidewaysSwipes]). */
-private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag): Modifier =
+private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag, pageScrolls: (Boolean) -> Boolean): Modifier =
     pointerInput(rowDrag) {
         val owner = Any()
         awaitEachGesture {
@@ -1069,6 +1118,8 @@ private fun Modifier.upDownSwipes(rowDrag: FoundryRowDrag): Modifier =
                         total += delta
                         val ratio = FoundryRowDrag.SIDEWAYS_RATIO
                         if (abs(total.y) > viewConfiguration.touchSlop && abs(total.y) > abs(total.x) * ratio) {
+                            // The page scrolls first; at its end the swipe turns the row (owner, 2026-12-19).
+                            if (pageScrolls(total.y > 0)) return@awaitEachGesture
                             // A page's frame may already be turning the row: then leave this swipe to it.
                             if (!rowDrag.begin(owner)) return@awaitEachGesture
                             upDown = true
@@ -1746,6 +1797,7 @@ private fun WindowPage(
                     }
                 }
                 frame.rowDrag = rowDrag
+                frame.pageEdge = { towardTop -> FoundryReader.atEdge(liveId, towardTop) }
                 frame.onTap = { onTap(liveId) }
                 frame.onLongPress = { onLongPress(liveId) }
             },

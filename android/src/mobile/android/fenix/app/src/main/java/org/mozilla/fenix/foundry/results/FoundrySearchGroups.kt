@@ -213,13 +213,10 @@ data class FoundrySearchGroup(
             }
         // U1u0 is always Google Images and U1l0 always YouTube's video search; the answer's own images and videos
         // follow, in the answer's order (owner, 2026-12-06).
-        val images = listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }.inOrder()
-        // Among the answer's other videos, the ones its labels name come first (owner, 2026-12-06).
-        val videos =
-            listOf(fallback(VIDEOS)) +
-                media.filter { it.kind == FoundrySource.Kind.VIDEO }.inOrder { rest ->
-                    rest.filter { it.labelled } + rest.filterNot { it.labelled }
-                }
+        // Plain order (owner, 2026-12-19, replacing the earlier "labelled first" and "fillers last" rules): U1x1 is the
+        // top result of U1x0 (Google Images, YouTube), then the answer's own in the answer's order (U1x2 its first).
+        val images = listOf(fallback(IMAGES)) + media.filter { it.kind == FoundrySource.Kind.IMAGE }.topFirst()
+        val videos = listOf(fallback(VIDEOS)) + media.filter { it.kind == FoundrySource.Kind.VIDEO }.topFirst()
         return FoundryRows(images, videos)
     }
 
@@ -234,6 +231,12 @@ data class FoundrySearchGroup(
         return cited.filter { it.topRank >= 0 }.sortedBy { it.topRank } +
             rest(cited.filter { it.topRank < 0 }) +
             filter { it.filler }
+    }
+
+    /** U1's order: the search's own top result (a filler, or the answer's source at the same address), then the rest. */
+    private fun List<FoundryWindow>.topFirst(): List<FoundryWindow> {
+        val top = filter { it.topRank >= 0 }.sortedBy { it.topRank }.take(1)
+        return top + filterNot { it in top || it.filler } + filter { it.filler && it !in top }
     }
 
     /** Google Images or YouTube's video results for this search, as kept once first shown. */

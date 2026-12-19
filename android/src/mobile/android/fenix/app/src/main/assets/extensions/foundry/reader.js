@@ -327,9 +327,10 @@
     // also holds the "Ask anything" box or Google's tab links (Images, Videos…). Stopping at the first block with
     // some text kept only the answer's first paragraph (owner, 2026-12-06).
     // Google's tab bar is several udm= links together; a single one can be the answer's own "more images" link.
+    // The "Ask anything" box now sits inside the conversation's own block (2026-12-19: stopping below it kept only
+    // the question and its time, and a card titled like the query won); the copy drops the box itself.
     const outside = el =>
-      !!el.querySelector('textarea, input[type="text"], [role="navigation"]') ||
-      el.querySelectorAll('a[href*="udm="]').length >= 3;
+      !!el.querySelector('[role="navigation"]') || el.querySelectorAll('a[href*="udm="]').length >= 3;
     const climb = from => {
       let el = from;
       while (el.parentElement && el.parentElement !== document.body && !outside(el.parentElement)) {
@@ -337,16 +338,31 @@
       }
       return el;
     };
-    // A source card can carry the query word for word as its title; its block is only the cards. The question
-    // bubble's block is the whole conversation, the biggest of them.
+    // A card can carry the query word for word as its title ("How to Fold A Fitted Sheet", a place card "Eiffel
+    // Tower"). The question bubble is the one the answer follows: the most text after it, within its block.
+    const after = (from, block) => {
+      const range = document.createRange();
+      range.setStartAfter(from);
+      range.setEndAfter(block.lastChild || block);
+      return range.toString().length;
+    };
     let question = candidates[candidates.length - 1];
     let turn = climb(question);
+    let best = -1;
+    const seen = [];
     for (const other of candidates) {
       const block = climb(other);
-      if (block.innerText.length > turn.innerText.length) {
+      const following = after(other, block);
+      seen.push(`${other.tagName}:${following}`);
+      if (following > best) {
+        best = following;
         question = other;
         turn = block;
       }
+    }
+    if (candidates.length > 1 && seen.join() !== aiAnswer.told) {
+      aiAnswer.told = seen.join();
+      port?.postMessage({ type: "reader-result", reason: `question: ${candidates.length} matches [${seen.join(" ")}]`, ms: 0, url: location.href });
     }
     if (turn === question || turn.innerText.length < question.textContent.length + 120) {
       return null;
@@ -406,7 +422,13 @@
     }
     // The question bubble and its labels go ("You said: duck", the time it was asked); the same word inside a
     // sentence ("A duck is…") stays.
-    copy.querySelectorAll("[data-foundry-question]").forEach(node => node.remove());
+    // The question goes, with the heading Google wraps it in for screen readers ("AI Mode conversation: …").
+    copy.querySelectorAll("[data-foundry-question]").forEach(node => (node.closest('[role="heading"]') || node).remove());
+    for (const heading of copy.querySelectorAll('h1, h2, h3, [role="heading"]')) {
+      if (/^AI Mode (conversation|reply)\b/i.test(heading.textContent.trim())) {
+        heading.remove();
+      }
+    }
     for (const node of copy.querySelectorAll("*")) {
       const text = node.textContent.trim();
       const alone = text.toLowerCase() === query.trim().toLowerCase() && !besideWords(node);
@@ -1675,6 +1697,31 @@
     };
     whenReady(tidy);
     window.addEventListener("load", () => setTimeout(tidy, 300), { once: true });
+    if (!pageMode.watching) {
+      pageMode.watching = true;
+      let queued = false;
+      const report = () => {
+        queued = false;
+        tellEdges();
+      };
+      window.addEventListener("scroll", () => queued || ((queued = true), requestAnimationFrame(report)), { passive: true });
+      window.addEventListener("resize", report, { passive: true });
+    }
+    setTimeout(tellEdges, 500);
+  }
+
+  /** Tells the app whether the page is scrolled to its top and its bottom (U2's stack moves on from there). */
+  let toldEdges = "";
+  function tellEdges() {
+    const view = window.visualViewport;
+    const top = (view ? view.pageTop : window.scrollY) <= 2;
+    const seen = view ? view.pageTop + view.height : window.scrollY + window.innerHeight;
+    const bottom = seen >= document.documentElement.scrollHeight - 2;
+    const now = top + "," + bottom;
+    if (now !== toldEdges) {
+      toldEdges = now;
+      port?.postMessage({ type: "edges", top, bottom });
+    }
   }
 
   /** Whether the page's own background is light, by its body's (or the page's) colour; white if it sets none. */
