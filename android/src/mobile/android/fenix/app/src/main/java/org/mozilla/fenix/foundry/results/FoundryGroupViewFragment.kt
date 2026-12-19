@@ -313,10 +313,14 @@ class FoundryGroupViewFragment : DialogFragment() {
                                     Window(window, isShown, search.query, modifier)
                                 },
                             )
-                        search != null ->
+                        search != null -> {
+                            val searchRows = search.rows(tabs)
+                            // K, Google's knowledge card, takes U2's old place when the search has one; U2 follows.
+                            val hasCard = searchRows.upper.getOrNull(FoundryRows.UPPER_OPENING)?.panel == true
+                            val u2At = FoundryRows.UPPER_OPENING + if (hasCard) 1 else 0
                             GroupView(
                                 groupId = groupId,
-                                rows = search.rows(tabs),
+                                rows = searchRows,
                                 status =
                                     when {
                                         googleChecks -> GOOGLE_CHECK_TEXT
@@ -324,15 +328,16 @@ class FoundryGroupViewFragment : DialogFragment() {
                                         search.hasNoSources && search.windows.any { it.filler } -> CITED_NOTHING_TEXT
                                         else -> null
                                     },
-                                upperOpening = FoundryRows.UPPER_OPENING,
+                                upperOpening = u2At,
                                 lowerOpening = FoundryRows.LOWER_OPENING,
                                 // Fillers give every row something, so a search no longer jumps to Google's
                                 // own windows when the answer cites nothing (U-1 stays off screen).
                                 openAtStart = false,
                                 // U2 alone is landscape, like L0; the other U windows stay portrait (owner).
-                                wideAt = FoundryRows.UPPER_OPENING,
+                                wideAt = u2At,
+                                cardAt = if (u2At > FoundryRows.UPPER_OPENING) FoundryRows.UPPER_OPENING else -1,
                                 // U2 is the master result: the best results, one under the other (owner, 2026-12-19).
-                                wide = { isShown, modifier -> MasterWindow(search, tabs, isShown, modifier) },
+                                wide = { isShown, modifier -> MasterWindow(search, tabs, u2At, isShown, modifier) },
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
@@ -349,6 +354,7 @@ class FoundryGroupViewFragment : DialogFragment() {
                                     }
                                 },
                             )
+                        }
                         searchGroups != null && plain != null ->
                             if (plain.isEmpty()) {
                                 GoneMessage()
@@ -526,7 +532,13 @@ class FoundryGroupViewFragment : DialogFragment() {
      * move the U row. Until one has loaded, U2's own window shows (still loading).
      */
     @Composable
-    private fun MasterWindow(search: FoundrySearchGroup, tabs: FoundryGroupTabs?, isShown: Boolean, modifier: Modifier) {
+    private fun MasterWindow(
+        search: FoundrySearchGroup,
+        tabs: FoundryGroupTabs?,
+        u2At: Int,
+        isShown: Boolean,
+        modifier: Modifier,
+    ) {
         val context = LocalContext.current
         val rows = search.rows(tabs)
         val media = search.mediaRows(tabs)
@@ -534,19 +546,15 @@ class FoundryGroupViewFragment : DialogFragment() {
         val aiVideo = media.lower.drop(MEDIA_OPENING).firstOrNull { it != null && !it.filler && !it.isStandIn }
         val candidates =
             listOfNotNull(
-                rows.upper.getOrNull(FoundryRows.UPPER_OPENING),
+                rows.upper.getOrNull(u2At),
                 media.lower.getOrNull(MEDIA_OPENING),
                 aiVideo,
                 media.upper.getOrNull(MEDIA_OPENING),
-                rows.upper.getOrNull(FoundryRows.UPPER_OPENING + 1),
-            ).filter { it.role != FoundryWindow.Role.MEDIA }.distinctBy { it.key }
-        // Priority (owner, 2026-12-19): Google's knowledge panel or answer box +2, the AI answer's own video +1, the
-        // rest 0; higher first, and among equals whichever loaded first.
-        fun priority(w: FoundryWindow) = when {
-            w.panel -> 2
-            w.key == aiVideo?.key -> 1
-            else -> 0
-        }
+                rows.upper.getOrNull(u2At + 1),
+            ).filter { it.role != FoundryWindow.Role.MEDIA && !it.panel }.distinctBy { it.key }
+        // Priority (owner, 2026-12-19): the AI answer's own video +1, the rest 0; higher first, and among equals
+        // whichever loaded first. Google's knowledge card is K, a window of its own before U2, not part of the stack.
+        fun priority(w: FoundryWindow) = if (w.key == aiVideo?.key) 1 else 0
         val order = remember(groupId) { stackOrders.getOrPut(groupId) { mutableStateListOf() } }
         // Every result in the stack loads at once (not only the one on screen), so the order shows which was first.
         // The tabs opened for them, by key: a window's own record can lag behind.
@@ -638,11 +646,16 @@ class FoundryGroupViewFragment : DialogFragment() {
         val unload = groupTabIds - shownTabs.values.toSet() - keepLoaded.toSet()
         dismissAllowingStateLoss()
         // After the panel's page views have let go of their pages.
-        Handler(Looper.getMainLooper()).postDelayed({ unloadHiddenPages(app, unload) }, UNLOAD_DELAY_MS)
+        val job = Runnable { unloadHiddenPages(app, unload) }
+        pendingUnload = job
+        unloadHandler.postDelayed(job, UNLOAD_DELAY_MS)
     }
 
     override fun onResume() {
         super.onResume()
+        // Reopened before the last panel's pages were let go: keep them (they may be on screen again).
+        pendingUnload?.let { unloadHandler.removeCallbacks(it) }
+        pendingUnload = null
         view?.postDelayed({ pagesAllowed = true }, PAGE_HANDOVER_DELAY_MS)
     }
 
@@ -705,6 +718,10 @@ class FoundryGroupViewFragment : DialogFragment() {
         /** The group whose U1 view was open when the panel left for a Page, so Back reopens it there. */
         var mediaOpenFor: String? = null
 
+        /** The unloading the last panel left pending, so a panel reopened at once can call it off. */
+        var pendingUnload: Runnable? = null
+        val unloadHandler = Handler(Looper.getMainLooper())
+
         /** How long after the panel closes before its hidden pages are unloaded. */
         const val UNLOAD_DELAY_MS = 600L
 
@@ -764,10 +781,12 @@ private fun GroupView(
     wideAt: Int = -1,
     /** What the wide window shows instead of its own page (U2's stack of best results), or null. */
     wide: (@Composable (isShown: Boolean, modifier: Modifier) -> Unit)? = null,
+    /** K, Google's knowledge card, just before [wideAt]: landscape too, and where the search opens; -1 for none. */
+    cardAt: Int = -1,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     if (!landscapeUpper && wideAt >= 0 && rows.upper.size > wideAt) {
-        SplitGroupView(groupId, rows, status, wideAt, lowerOpening, openAtStart, query, onSubmit, wide, window)
+        SplitGroupView(groupId, rows, status, wideAt, cardAt, lowerOpening, openAtStart, query, onSubmit, wide, window)
         return
     }
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
@@ -870,6 +889,7 @@ private fun SplitGroupView(
     rows: FoundryRows,
     status: String?,
     wideAt: Int,
+    cardAt: Int,
     lowerOpening: Int,
     openAtStart: Boolean,
     query: String,
@@ -879,31 +899,36 @@ private fun SplitGroupView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val before = wideAt
+    val before = if (cardAt >= 0) cardAt else wideAt
     val after = (rows.upper.size - wideAt - 1).coerceAtLeast(0)
-    // The U row's parts: before U2 (if any), U2, after U2 (if any).
+    // The U row's parts: before K or U2 (if any), K (if any), U2, after U2 (if any).
     val beforePage = if (before > 0) 0 else -1
-    val widePage = if (before > 0) 1 else 0
+    val cardPage = if (cardAt >= 0) beforePage + 1 else -1
+    val widePage = maxOf(beforePage, cardPage) + 1
     val afterPage = if (after > 0) widePage + 1 else -1
     val parts = widePage + 1 + (if (after > 0) 1 else 0)
+    // A search with a knowledge card opens on it, U2 one swipe on (owner, 2026-12-19).
+    val openingPage = if (cardPage >= 0) cardPage else widePage
     // Positions are kept as the window's place in the whole U row, as before.
     val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
     val savedUpper = saved?.first
     fun partOf(i: Int) = when {
-        i < wideAt -> beforePage.coerceAtLeast(0)
+        i < before -> beforePage.coerceAtLeast(0)
+        i == cardAt -> cardPage
         i == wideAt -> widePage
         else -> if (afterPage >= 0) afterPage else widePage
     }
-    val outer = rememberPagerState(initialPage = savedUpper?.let(::partOf) ?: widePage) { parts }
+    val outer = rememberPagerState(initialPage = savedUpper?.let(::partOf) ?: openingPage) { parts }
     val afterRow = rememberPagerState(
         initialPage = ((savedUpper ?: 0) - wideAt - 1).coerceIn(0, (after - 1).coerceAtLeast(0)),
     ) { after }
     val lower = rememberPagerState(initialPage = saved?.second ?: lowerOpening) { rows.lower.size }
-    val outerMoved = KeepOpeningUntilMoved(outer, widePage, parts, alreadyMoved = saved != null)
+    val outerMoved = KeepOpeningUntilMoved(outer, openingPage, parts, alreadyMoved = saved != null)
     val lowerMoved = KeepOpeningUntilMoved(lower, lowerOpening, rows.lower.size, alreadyMoved = saved != null)
     /** The U window at the row's left edge now, counted along the whole row. */
     fun current(): Int = when (outer.settledPage) {
         beforePage -> 0
+        cardPage -> cardAt
         afterPage -> wideAt + 1 + afterRow.settledPage
         else -> wideAt
     }
@@ -931,7 +956,7 @@ private fun SplitGroupView(
         // The U row is landscape-tall on U2, tall elsewhere. It changes once the row has settled, not during the swipe:
         // resizing the live pages under the finger made Android cancel the touch and the swipe stopped.
         val upperHeight by animateDpAsState(
-            targetValue = if (outer.settledPage == widePage) landscape else tall,
+            targetValue = if (outer.settledPage == widePage || outer.settledPage == cardPage) landscape else tall,
             label = "U row height",
         )
         val outerShown by mostlyVisible(outer)
@@ -939,6 +964,7 @@ private fun SplitGroupView(
         val shown =
             buildSet {
                 if (beforePage in outerShown) (0 until before).forEach { add(it) }
+                if (cardPage >= 0 && cardPage in outerShown) add(cardAt)
                 if (widePage in outerShown) add(wideAt)
                 if (afterPage in outerShown) afterShown.forEach { add(wideAt + 1 + it) }
             }
@@ -946,6 +972,7 @@ private fun SplitGroupView(
             Box(modifier = Modifier.fillMaxWidth().height(upperHeight)) {
                 WindowRow(state = outer, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { part ->
                     when (part) {
+                        cardPage -> window(rows.upper[cardAt], cardAt in shown, Modifier.fillMaxSize())
                         widePage ->
                             if (wide != null) {
                                 wide(wideAt in shown, Modifier.fillMaxSize())
@@ -1731,6 +1758,14 @@ private fun WindowPage(
             .collect { value = it }
     }
     val current = session
+    // Its page was unloaded while the window is on screen (the panel's delayed unload, or Firefox's own on low
+    // memory): ask for it again, or the window stayed a placeholder for good (audit 2026-12-13, item 2).
+    LaunchedEffect(id, show, current == null) {
+        if (show && id != null && current == null) {
+            context.components.core.store.flow().first { it.restoreComplete }
+            FoundrySearchGroups.ensureTab(context, groupId, window.copy(tabId = id))
+        }
+    }
     if (current == null) {
         Placeholder(window = window, text = label(window))
         return
@@ -1744,7 +1779,8 @@ private fun WindowPage(
         LaunchedEffect(current) { FoundrySearchGroups.watchAnswer(context, groupId, current) }
     }
     // Google's results, Google Images and YouTube's search report their top results, for kinds the answer leaves empty.
-    if (window.role == FoundryWindow.Role.GOOGLE || window.isStandIn) {
+    // Google's own answer box too, so its page can report (and, for testing, save) what it found.
+    if (window.role == FoundryWindow.Role.GOOGLE || window.isStandIn || window.panel) {
         LaunchedEffect(current) { FoundrySearchGroups.watchTop(context, groupId, current) }
     }
     var liveView by remember(current) { mutableStateOf<EngineView?>(null) }

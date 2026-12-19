@@ -1055,11 +1055,13 @@
       }
       html[data-foundry-panel] body { padding: 8px 0 24px !important; }
     `;
+    let marked = false;
     const mark = () => {
       const blocks = answerBlocks(document);
       if (!blocks) {
         return;
       }
+      marked = true;
       for (const block of blocks) {
         block.setAttribute("data-foundry-answer", "");
         for (let el = block.parentElement; el && el !== document.documentElement; el = el.parentElement) {
@@ -1074,6 +1076,13 @@
     // The page fills in as it loads, and Google may redraw parts of it: mark again for a while.
     const timer = setInterval(mark, 600);
     setTimeout(() => clearInterval(timer), 30000);
+    // Found nothing to keep: say what the page has above its first result, and keep a copy for testing on the Mac.
+    setTimeout(() => {
+      if (!marked) {
+        browser.runtime.sendNativeMessage("foundry", { type: "aimode-debug", info: { panel: "not found", top: outlineTop(document) } });
+        savePage("panel_live", document);
+      }
+    }, 12000);
     // In a window narrower than a phone, laid out as on a narrow phone and shrunk to fit, as U1's copy is
     // (answerSnapshot); a page that loads full screen stays as Google made it.
     document.addEventListener(

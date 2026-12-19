@@ -392,6 +392,13 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   **U0** = Google's results (was U-1) · **U1** = the pictures and videos frame (was U0; its rows U1u0/U1u1… pictures
   and U1l0/U1l1… videos, were U0u/U0l) · **U2** = the first result or Google's answer box (was U1) · **U3…** = the AI
   answer's sources (were U2…) · L0 = the AI answer. The Group view opens on **U2** with U3 beside it.
+- **K and the U2 stack (owner, 2026-12-19, later):** **K** = Google's knowledge/score card (answer box) as a window of its
+  own between U1 and U2, landscape, no a/b/c; a search that has one opens on K, U2 one swipe on (named by Claude: K for
+  Knowledge). **U2** is a landscape stack U2a, U2b… (up/down): the first result, U1l1, U1u1, the AI's first video
+  (+1 priority) and its best page, higher priority first, ties by load order; re-sorts only until first moved. A page
+  in U2 scrolls; at its end the swipe moves to the next item. U1 rows: U1x0 Google Images/YouTube, U1x1 its top result,
+  then the AI's in answer order. Tiles show the real page at phone width shrunk to fit (no reader), colours matched to
+  the browser's theme. **Newer instructions override older ones; ask if unsure (owner).**
 - **The three kinds of results (owner's model, 2026-12-19):**
   1. **Google's own pages, conditioned by Foundry:** U0 (Google results), L0 (AI answer), U1u0 (Google Images),
      U1l0 (Google Videos).
