@@ -137,8 +137,10 @@
   new MutationObserver(() => {
     if (inWindow()) {
       tidy();
+      watch();
       return;
     }
+    stopWatching();
     for (const unlocked of document.querySelectorAll("[data-foundry-unlocked]")) {
       unlocked.style.removeProperty("overflow-y");
       unlocked.removeAttribute("data-foundry-unlocked");
@@ -157,6 +159,10 @@
     }
     // Banners and sheets that float over the page and talk about cookies or the app.
     markBySize();
+    // A page in normal browsing is left alone: nothing is looked at unless it is in a window (audit item 6).
+    if (!inWindow()) {
+      return;
+    }
     const preview = inPreview();
     // Pop-ups are dialogs or sit near the top of the page, so only those are looked at (cheap on long pages).
     const candidates = new Set(document.body.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]'));
@@ -231,12 +237,27 @@
       }, 700);
     }
   });
+  // The page is watched for pop-ups for 30 s from when it is in a window (pop-ups come early), and not at all in
+  // normal browsing, where it used to be watched on every page (audit item 6).
+  let watching = 0;
+  function watch() {
+    if (watching || !document.documentElement) {
+      return;
+    }
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    watching = setTimeout(stopWatching, 30000);
+  }
+  function stopWatching() {
+    observer.disconnect();
+    clearTimeout(watching);
+    watching = 0;
+  }
   tidy();
   videoThumbnail();
   document.addEventListener("DOMContentLoaded", tidy);
   document.addEventListener("DOMContentLoaded", videoThumbnail);
   window.addEventListener("load", tidy);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  // Pop-ups come early; stop watching after a while so long pages don't pay for it.
-  setTimeout(() => observer.disconnect(), 30000);
+  if (inWindow()) {
+    watch();
+  }
 })();

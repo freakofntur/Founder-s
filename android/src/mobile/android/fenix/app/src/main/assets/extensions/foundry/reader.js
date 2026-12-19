@@ -331,11 +331,17 @@
     // Google's tab bar is several udm= links together; a single one can be the answer's own "more images" link.
     // The "Ask anything" box now sits inside the conversation's own block (2026-12-19: stopping below it kept only
     // the question and its time, and a card titled like the query won); the copy drops the box itself.
+    // It still stops below the box once the block holds an answer: climbing on to the whole page made the copy so big
+    // that tidying it ran past the script time limit and L0 showed Google's page (2026-12-19).
     const outside = el =>
       !!el.querySelector('[role="navigation"]') || el.querySelectorAll('a[href*="udm="]').length >= 3;
+    const holdsAnswer = (block, from) => (block.innerText || "").length > from.textContent.length + 200;
     const climb = from => {
       let el = from;
       while (el.parentElement && el.parentElement !== document.body && !outside(el.parentElement)) {
+        if (el.parentElement.querySelector('textarea, input[type="text"]') && holdsAnswer(el, from)) {
+          break;
+        }
         el = el.parentElement;
       }
       return el;
@@ -375,7 +381,14 @@
     // look like a long chip, so the word was dropped ("A  is a common name…", owner, 2026-12-06).
     copy.querySelectorAll("style, script, noscript").forEach(node => node.remove());
     // A word chip Google builds as a block ("A / duck / is a common name…" on three lines) flows with its sentence.
+    // Each block's words are read once for the whole pass (they were read again for every block below them, and on
+    // Google's big pages the pass ran past the script time limit, 2026-12-19); it also gives up after 400 ms.
+    plainText.memo = new WeakMap();
+    const joinStarted = Date.now();
     for (const block of copy.querySelectorAll("div")) {
+      if (Date.now() - joinStarted > 400) {
+        break;
+      }
       if (besideWords(block) && plainText(block).length < 80) {
         const inline = document.createElement("span");
         inline.append(...block.childNodes);
@@ -392,6 +405,7 @@
         }
       }
     }
+    plainText.memo = null;
     // Names and terms in the answer are buttons too ("Mallard"): keep their words. Source chips (a site icon, "+1")
     // and real controls go.
     for (const node of copy.querySelectorAll('button, [role="button"]')) {
@@ -480,6 +494,10 @@
 
   /** The words in [el], leaving out <style> and <script> text (Google hides CSS inside its word chips). */
   function plainText(el) {
+    const memo = plainText.memo;
+    if (memo?.has(el)) {
+      return memo.get(el);
+    }
     let text = "";
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -487,7 +505,9 @@
         text += node.data;
       }
     }
-    return text.trim();
+    text = text.trim();
+    memo?.set(el, text);
+    return text;
   }
 
   /** Whether [el] sits inside running text: one of its nearest few ancestors has clearly more words than it does. */
