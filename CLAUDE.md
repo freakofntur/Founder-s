@@ -407,7 +407,10 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   full screen, drag the line between the rows until the other row is (nearly) off the screen. A sideways swipe on the
   line moves both rows: L by one window, U by one landscape part or by two portrait windows. **V** (asked for as
   "U2 alt b", named by Claude) = a full-width strip of U1's videos (U1l1, U1l2…, not U1l0): under K when there is a card
-  (first screen K / V / L0), else in K's place, where the search then opens.
+  (first screen K / V / L0), else in K's place, where the search then opens. V is part of K's part of the U row (swipes
+  with it) under a draggable line of its own (`CardAndStrip`, `cardSplit`); no videos = no V. K's and L0's long press
+  is the page's, so their corner icon opens Foundry's menu; a link tapped in them opens as its own page (their tab goes
+  back), as L0's tab is read for the sources. Interactive only in the split view, never on a still `data:` copy.
 - **The three kinds of results (owner's model, 2026-12-19):**
   1. **Google's own pages, conditioned by Foundry:** U0 (Google results), L0 (AI answer), U1u0 (Google Images),
      U1l0 (Google Videos).

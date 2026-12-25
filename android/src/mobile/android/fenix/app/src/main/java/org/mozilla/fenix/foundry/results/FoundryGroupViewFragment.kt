@@ -340,7 +340,12 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 // U2 is the master result: the best results, one under the other (owner, 2026-12-19).
                                 wide = { isShown, modifier -> MasterWindow(search, tabs, u2At, isShown, modifier) },
                                 // V, the video strip (owner, 2026-12-25): under K when there is a card, else in K's place.
-                                strip = { isShown, nested, modifier -> VideoStrip(search, tabs, isShown, nested, modifier) },
+                                strip =
+                                    if (search.mediaRows(tabs).lower.drop(MEDIA_OPENING).any { it != null }) {
+                                        { isShown, nested, modifier -> VideoStrip(search, tabs, isShown, nested, modifier) }
+                                    } else {
+                                        null
+                                    },
                                 wideNow = { stackNow },
                                 stripNow = { stripNow },
                                 onPick = ::pick,
@@ -399,6 +404,19 @@ class FoundryGroupViewFragment : DialogFragment() {
             val me = remember { Any() }
             SideEffect { if (isShown) shownTabs[me] = tabId else shownTabs -= me }
             DisposableEffect(me) { onDispose { shownTabs -= me } }
+            if (isInteractive(window)) {
+                // A link tapped in K or L0 opens as a page of its own: their tabs stay Google's (L0's is read for
+                // the sources), and the Group view has no back button for them.
+                val url = rememberTabUrl(tabId)
+                LaunchedEffect(url) {
+                    val address = url ?: return@LaunchedEffect
+                    if (!leftGoogle(address)) return@LaunchedEffect
+                    val components = requireComponents
+                    components.useCases.sessionUseCases.goBack(tabId)
+                    val page = components.useCases.tabsUseCases.addTab(url = address, selectTab = false)
+                    openPage(page)
+                }
+            }
         }
         WindowCard(
             window = window,
@@ -644,6 +662,8 @@ class FoundryGroupViewFragment : DialogFragment() {
     /** Opens [window] full screen: the line between the rows was dragged so the other row left the screen. */
     private fun pick(window: FoundryWindow?) {
         val w = window ?: return
+        // AI windows ask only when Ask is tapped (decision 12).
+        if (w.isAskWindow && w.tabId == null) return
         openPage(w.tabId ?: FoundrySearchGroups.ensureTab(requireContext(), groupId, w))
     }
 
@@ -822,6 +842,75 @@ private val STEP_DISTANCE = 48.dp
 /** V's band under K, as a share of a landscape window's height. */
 private const val STRIP_BAND_SHARE = 0.55f
 
+/** Where the line between K and V has been dragged to, from its default (K as tall as U2); kept while the app runs. */
+private val cardSplit = mutableStateOf(0.dp)
+
+/** How far that line may go, as last laid out. */
+private val cardSplitLimits = mutableStateOf(-1000.dp..1000.dp)
+
+/** The strip that takes the drag on the line between K and V. */
+private val SPLIT_TOUCH = 14.dp
+
+/** Neither K nor V gets smaller than this when the line between them is dragged. */
+private val MIN_CARD_HEIGHT = 80.dp
+private val MIN_STRIP_HEIGHT = 60.dp
+
+/**
+ * K's part of the U row when it has V under it (owner, 2026-12-25): K on top, [cardHeight] high by default, then a line
+ * that can be dragged to make one taller and the other shorter (like the line between the U and L rows), then V.
+ * Both are part of the U row and swipe with it.
+ */
+@Composable
+private fun CardAndStrip(cardHeight: Dp, card: @Composable () -> Unit, strip: @Composable () -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val most = (maxHeight - SPLIT_TOUCH - MIN_STRIP_HEIGHT).coerceAtLeast(MIN_CARD_HEIGHT)
+        val height = (cardHeight + cardSplit.value).coerceIn(MIN_CARD_HEIGHT, most)
+        val line = remember { mutableStateOf(0.dp) }
+        SideEffect {
+            line.value = height
+            cardSplitLimits.value = (MIN_CARD_HEIGHT - cardHeight)..(most - cardHeight)
+        }
+        // Read on the part itself, which doesn't move up or down: the line moves with the finger.
+        Column(modifier = Modifier.fillMaxSize().splitDrag(line)) {
+            Box(modifier = Modifier.fillMaxWidth().height(height)) { card() }
+            Box(modifier = Modifier.fillMaxWidth().height(SPLIT_TOUCH), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(width = 40.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = DIM_DOT_ALPHA)),
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) { strip() }
+        }
+    }
+}
+
+/** Drags the line between K and V ([line]: K's height) by a press on it; up and down only (sideways moves the U row). */
+private fun Modifier.splitDrag(line: State<Dp>): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val middle = line.value.toPx() + SPLIT_TOUCH.toPx() / 2
+            if (abs(down.position.y - middle) > SPLIT_TOUCH.toPx() / 2 + 6.dp.toPx()) return@awaitEachGesture
+            val start = cardSplit.value
+            var upDown = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val d = change.position - down.position
+                if (!upDown && abs(d.y) > viewConfiguration.touchSlop && abs(d.y) > abs(d.x)) upDown = true
+                if (upDown) {
+                    val limits = cardSplitLimits.value
+                    cardSplit.value = (start + d.y.toDp()).coerceIn(limits.start, limits.endInclusive)
+                    change.consume()
+                }
+                if (!change.pressed) break
+            }
+        }
+    }
+
 /** The place saved for V when it stands in K's place (a negative number, as it has no U window of its own). */
 private const val STRIP_SPOT = -2
 
@@ -882,11 +971,15 @@ private fun Modifier.dividerDrag(upper: State<Dp>, pick: State<(Boolean) -> Unit
                 val limits = shiftLimits.value
                 val shiftNow = dividerShift.value
                 val edges = pickLimits.value
-                dividerShift.value = shiftNow.coerceIn(limits.start, limits.endInclusive)
-                when {
-                    shiftNow < edges.start + PICK_DISTANCE -> pick.value(false)
-                    shiftNow > edges.endInclusive - PICK_DISTANCE -> pick.value(true)
-                }
+                val picked =
+                    when {
+                        shiftNow < edges.start + PICK_DISTANCE -> false
+                        shiftNow > edges.endInclusive - PICK_DISTANCE -> true
+                        else -> null
+                    }
+                // Opening is not resizing: Back finds the rows as they were.
+                dividerShift.value = if (picked != null) startShift else shiftNow.coerceIn(limits.start, limits.endInclusive)
+                picked?.let { pick.value(it) }
             } else if (sideways) {
                 val dx = last.x - down.position.x
                 val velocity = tracker.calculateVelocity().x
@@ -1131,7 +1224,7 @@ private fun SplitGroupView(
         stripPage -> stripNow()
         widePage -> if (wide != null) wideNow() else rows.upper.getOrNull(wideAt)
         else -> rows.upper.getOrNull(current())
-    }
+    }?.takeIf { it.role != FoundryWindow.Role.MEDIA && it.url.isNotEmpty() }
     // A sideways swipe on the line moves both rows (owner, 2026-12-25): L by one window; U by one landscape part, or by
     // two portrait windows (the pair on screen).
     fun step(forward: Boolean) {
@@ -1144,9 +1237,11 @@ private fun SplitGroupView(
                     afterRow.animateScrollToPage((afterRow.currentPage + 2).coerceAtMost(after - 1))
                 inAfter && !forward && afterRow.currentPage > 0 ->
                     afterRow.animateScrollToPage((afterRow.currentPage - 2).coerceAtLeast(0))
+                inAfter && forward -> Unit
                 else -> {
                     val to = (outer.currentPage + by).coerceIn(0, parts - 1)
-                    if (to == afterPage && forward) afterRow.scrollToPage(0)
+                    if (to == outer.currentPage) return@launch
+                    if (to == afterPage) afterRow.scrollToPage(0)
                     outer.animateScrollToPage(to)
                 }
             }
@@ -1163,10 +1258,12 @@ private fun SplitGroupView(
             if (cardPage < 0 || strip == null) {
                 0f
             } else {
-                (1f - abs(outer.currentPage + outer.currentPageOffsetFraction - cardPage)).coerceIn(0f, 1f)
+                // Once the swipe settles, not frame by frame: every height change makes the live pages lay out again.
+                if (outer.settledPage == cardPage) 1f else 0f
             }
         }
     }
+    CompositionLocalProvider(LocalCanPick provides true) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize().dividerDrag(currentUpper, pickState, stepState)) {
         // Each part of the U row is a little narrower than the screen, so the next one shows at the right edge and says
         // there is more (owner, 2026-12-19: "|[=u2=][|").
@@ -1176,20 +1273,23 @@ private fun SplitGroupView(
         // One height for the whole U row, U2's, whichever part is on screen (owner, 2026-12-19: "make all u series the
         // same height as u2"); the divider under it moves it, at the L row's expense or gain.
         val shift by dividerShift
-        val band = landscape * STRIP_BAND_SHARE * bandShare
+        // V sits in K's part of the U row, under a line of its own (owner, 2026-12-25): on K the row is that much taller.
+        val band = (landscape * STRIP_BAND_SHARE + SPLIT_TOUCH) * bandShare
         // While the line is dragged, either row can be pushed off the screen (that opens the other); otherwise both
         // keep a usable size.
-        val room = maxHeight - band - DIVIDER_TOUCH - GAP * 3
+        val room = (maxHeight - band - DIVIDER_TOUCH - GAP * 3).coerceAtLeast(0.dp)
+        // On a short panel (phone sideways) the limits could cross; the smallest size wins then.
+        val tallest = (maxHeight - band - MIN_ROW_HEIGHT - SEARCH_OVER_L0).coerceAtLeast(MIN_ROW_HEIGHT)
         val upperHeight =
             if (dividerDragging.value) {
                 (landscape + shift).coerceIn(0.dp, room)
             } else {
-                (landscape + shift).coerceIn(MIN_ROW_HEIGHT, maxHeight - band - MIN_ROW_HEIGHT - SEARCH_OVER_L0)
+                (landscape + shift).coerceIn(MIN_ROW_HEIGHT, tallest)
             }
         // Where the line is, and how far it may go, for the drag (which clamps as it goes).
         SideEffect {
-            currentUpper.value = upperHeight + band + if (band > 0.dp) GAP else 0.dp
-            shiftLimits.value = (MIN_ROW_HEIGHT - landscape)..(maxHeight - band - MIN_ROW_HEIGHT - SEARCH_OVER_L0 - landscape)
+            currentUpper.value = upperHeight + band
+            shiftLimits.value = (MIN_ROW_HEIGHT - landscape)..(tallest - landscape)
             pickLimits.value = (-landscape)..(room - landscape)
         }
         val outerShown by mostlyVisible(outer)
@@ -1202,10 +1302,19 @@ private fun SplitGroupView(
                 if (afterPage in outerShown) afterShown.forEach { add(wideAt + 1 + it) }
             }
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(GAP)) {
-            Box(modifier = Modifier.fillMaxWidth().height(upperHeight)) {
+            Box(modifier = Modifier.fillMaxWidth().height(upperHeight + band)) {
                 WindowRow(state = outer, pageSize = PageSize.Fixed(pageWidth), modifier = Modifier.fillMaxSize()) { part ->
                     when (part) {
-                        cardPage -> window(rows.upper[cardAt], cardAt in shown, Modifier.fillMaxSize())
+                        cardPage ->
+                            if (strip == null) {
+                                window(rows.upper[cardAt], cardAt in shown, Modifier.fillMaxSize())
+                            } else {
+                                CardAndStrip(
+                                    cardHeight = upperHeight,
+                                    card = { window(rows.upper[cardAt], cardAt in shown, Modifier.fillMaxSize()) },
+                                    strip = { strip(cardAt in shown, true, Modifier.fillMaxSize()) },
+                                )
+                            }
                         widePage ->
                             if (wide != null) {
                                 wide(wideAt in shown, Modifier.fillMaxSize())
@@ -1235,11 +1344,6 @@ private fun SplitGroupView(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
                     jump = ::jump,
                 )
-            }
-            if (band > 0.dp && strip != null) {
-                Box(modifier = Modifier.fillMaxWidth().height(band).clipToBounds()) {
-                    strip(bandShare > 0.5f, false, Modifier.fillMaxWidth().height(landscape * STRIP_BAND_SHARE))
-                }
             }
             // The line between the U and L rows: drag it to make one bigger and the other smaller (owner, 2026-12-19).
             // The drag is read on the whole view (dividerDrag), which stays put: the line itself moves with the finger.
@@ -1285,6 +1389,7 @@ private fun SplitGroupView(
                 }
             }
         }
+    }
     }
 }
 
@@ -1687,6 +1792,19 @@ private class NestedRows {
 /** The [NestedRows] of the row a window sits in. */
 private val LocalNestedRows = compositionLocalOf<NestedRows?> { null }
 
+/** Whether the line between the rows can open windows here ([SplitGroupView]); only then are K and L0 interactive. */
+private val LocalCanPick = compositionLocalOf { false }
+
+/** Whether [url] is a web page off Google's own sites (a link followed out of K or L0). */
+private fun leftGoogle(url: String): Boolean {
+    val host = android.net.Uri.parse(url).host ?: return false
+    return url.startsWith("http") && !Regex("(^|\\.)google\\.[a-z.]+$").containsMatchIn(host) &&
+        !host.endsWith("gstatic.com") && !host.endsWith("googleusercontent.com")
+}
+
+/** K and L0: windows used like the page itself (owner, 2026-12-25). */
+private fun isInteractive(window: FoundryWindow?) = window != null && (window.panel || window.role == FoundryWindow.Role.AI_MODE)
+
 /** The row a window sits in, so its page frame ([SidewaysSwipeFrame]) can move it. */
 private val LocalRowDrag = compositionLocalOf<FoundryRowDrag?> { null }
 
@@ -1907,6 +2025,14 @@ private fun WindowCard(
                             .shadow(2.dp, CircleShape)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceBright)
+                            .then(
+                                // K's and L0's long press is the page's own: their icon gives Foundry's menu instead.
+                                if (tabId != null && isInteractive(window) && LocalCanPick.current) {
+                                    Modifier.pointerInput(tabId) { detectTapGestures(onTap = { onMenu(true) }) }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .padding(2.dp),
                 ) {
                     Badge(window = window, size = FAVICON_SIZE)
@@ -2060,6 +2186,8 @@ private fun WindowPage(
     DisposableEffect(liveId) { onDispose { if (pageOwners[liveId] === me) pageOwners -= liveId } }
     val mine = pageOwners[liveId] === me
     val rowDrag = LocalRowDrag.current
+    // Only where the line between the rows can open them, and never a still copy (its links lead nowhere).
+    val interactive = isInteractive(window) && LocalCanPick.current && rememberTabUrl(liveId)?.startsWith("data:") != true
     key(current) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -2090,7 +2218,7 @@ private fun WindowPage(
                 frame.onTap = { onTap(liveId) }
                 frame.onLongPress = { onLongPress(liveId) }
                 // K and L0 are used like the page itself (owner, 2026-12-25); dragging the line opens them.
-                frame.interactive = window.panel || window.role == FoundryWindow.Role.AI_MODE
+                frame.interactive = interactive
             },
             onRelease = { frame ->
                 (frame.getChildAt(0) as? EngineView)?.let {
