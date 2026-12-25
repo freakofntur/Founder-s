@@ -154,6 +154,13 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
      */
     var pageEdge: ((towardTop: Boolean) -> Boolean)? = null
 
+    /**
+     * A window you use like the page itself (K and L0, owner 2026-12-25): taps, long presses and links are the
+     * page's; only a clearly sideways drag still moves the row. Such a window is opened by dragging the line between
+     * the rows so the other row leaves the screen.
+     */
+    var interactive = false
+
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -212,8 +219,13 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 longPressed = false
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain().apply { addMovement(event) }
-                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 held?.recycle()
+                held = null
+                if (interactive) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return super.dispatchTouchEvent(event)
+                }
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 held = MotionEvent.obtain(event)
                 // The page view claimed each touch as it began, so this frame heard the moves before the rows around
                 // it; it claims the touch itself now that the page hears of it only later.
@@ -278,7 +290,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                     return true
                 }
                 // Until the finger has really moved, the touch may still be a tap or a long press: not the page's.
-                if (!moved) return true
+                if (!moved && !interactive) return true
                 return pageGets(event)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -299,7 +311,7 @@ class SidewaysSwipeFrame(context: Context, var rowDrag: FoundryRowDrag?) : Frame
                 if (row != null || longPressed) return true
                 // On a busy phone the moves can arrive only with the lift, so also check where the finger lifted.
                 val liftedAway = abs(event.x - downX) > slop || abs(event.y - downY) > slop
-                if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !liftedAway) {
+                if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !liftedAway && !interactive) {
                     if (pageHeard) cancelPageTouch()
                     onTap?.invoke()
                     return true

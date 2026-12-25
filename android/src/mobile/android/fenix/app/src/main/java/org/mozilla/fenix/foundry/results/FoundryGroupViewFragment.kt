@@ -91,6 +91,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.core.animateDpAsState
@@ -338,6 +339,11 @@ class FoundryGroupViewFragment : DialogFragment() {
                                 cardAt = if (u2At > FoundryRows.UPPER_OPENING) FoundryRows.UPPER_OPENING else -1,
                                 // U2 is the master result: the best results, one under the other (owner, 2026-12-19).
                                 wide = { isShown, modifier -> MasterWindow(search, tabs, u2At, isShown, modifier) },
+                                // V, the video strip (owner, 2026-12-25): under K when there is a card, else in K's place.
+                                strip = { isShown, nested, modifier -> VideoStrip(search, tabs, isShown, nested, modifier) },
+                                wideNow = { stackNow },
+                                stripNow = { stripNow },
+                                onPick = ::pick,
                                 query = search.query,
                                 onSubmit = ::submit,
                                 window = { window, isShown, modifier ->
@@ -605,6 +611,9 @@ class FoundryGroupViewFragment : DialogFragment() {
             snapshotFlow { state.currentPage > 0 || state.isScrollInProgress }.collect { if (it) moved = true }
         }
         val shown by mostlyVisible(state)
+        SideEffect {
+            stackNow = stack.getOrNull(state.currentPage)?.let { w -> w.tabId?.let { w } ?: ensured[w.key]?.let { w.copy(tabId = it) } ?: w }
+        }
         Box(modifier = modifier) {
             UpDownRow(
                 state = state,
@@ -624,6 +633,48 @@ class FoundryGroupViewFragment : DialogFragment() {
                     shown = shown,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = DOTS_INSET),
                 )
+            }
+        }
+    }
+
+    /** The U2 stack's window on screen now and V's, for [pick]. */
+    private var stackNow: FoundryWindow? = null
+    private var stripNow: FoundryWindow? = null
+
+    /** Opens [window] full screen: the line between the rows was dragged so the other row left the screen. */
+    private fun pick(window: FoundryWindow?) {
+        val w = window ?: return
+        openPage(w.tabId ?: FoundrySearchGroups.ensureTab(requireContext(), groupId, w))
+    }
+
+    /**
+     * V, the video strip (owner, 2026-12-25; asked for as "U2 alt b"): every video of U1's lower row but Google's own
+     * video search (U1l1, U1l2…), one beside the other at full width. With a knowledge card it sits under K, so the
+     * first screen is K, V and L0; without one it takes K's place in the U row ([nested]: a row inside the U row,
+     * which moves the U row past its ends).
+     */
+    @Composable
+    private fun VideoStrip(search: FoundrySearchGroup, tabs: FoundryGroupTabs?, isShown: Boolean, nested: Boolean, modifier: Modifier) {
+        val videos = search.mediaRows(tabs).lower.drop(MEDIA_OPENING).filterNotNull()
+        if (videos.isEmpty()) {
+            SideEffect { stripNow = null }
+            Surface(modifier = modifier, shape = CARD_SHAPE, color = MaterialTheme.colorScheme.surfaceBright, shadowElevation = 4.dp) {
+                Placeholder(window = null, text = "Finding videos…")
+            }
+            return
+        }
+        val state = rememberPagerState(initialPage = (stripPages[groupId] ?: 0).coerceIn(0, videos.size - 1)) { videos.size }
+        LaunchedEffect(state) { snapshotFlow { state.settledPage }.collect { stripPages[groupId] = it } }
+        SideEffect { stripNow = videos.getOrNull(state.currentPage) }
+        val shown by mostlyVisible(state)
+        val page: @Composable (Int) -> Unit = { i ->
+            Window(videos.getOrNull(i), isShown && i in shown, search.query, Modifier.fillMaxSize())
+        }
+        if (nested) {
+            NestedPairs(state, PageSize.Fill, page)
+        } else {
+            BoxWithConstraints(modifier = modifier) {
+                WindowRow(state = state, pageSize = PageSize.Fixed(maxWidth - EDGE * 2 - PEEK), modifier = Modifier.fillMaxSize(), page = page)
             }
         }
     }
@@ -709,6 +760,9 @@ class FoundryGroupViewFragment : DialogFragment() {
         /** U0's rows open on the answer's own first image and video; Google Images and YouTube are one swipe back. */
         const val MEDIA_OPENING = 1
 
+        /** Where each search's video strip was left (kept while the app runs). */
+        val stripPages = HashMap<String, Int>()
+
         /** Each search's U2 stack, as the keys of its results in the order they loaded (kept while the app runs). */
         val stackOrders = HashMap<String, androidx.compose.runtime.snapshots.SnapshotStateList<String>>()
 
@@ -753,11 +807,33 @@ private val shiftLimits = mutableStateOf(-1000.dp..1000.dp)
 /** Neither row gets smaller than this when the line between them is dragged. */
 private val MIN_ROW_HEIGHT = 120.dp
 
+/** How far the line may go while dragged: to either edge, which pushes that row off the screen. */
+private val pickLimits = mutableStateOf(-1000.dp..1000.dp)
+
+/** Whether the line between the rows is being dragged now. */
+private val dividerDragging = mutableStateOf(false)
+
+/** Dragged until less than this of a row is left on screen, the line opens the other row's window full screen. */
+private val PICK_DISTANCE = 56.dp
+
+/** A sideways swipe this long on the line moves both rows. */
+private val STEP_DISTANCE = 48.dp
+
+/** V's band under K, as a share of a landscape window's height. */
+private const val STRIP_BAND_SHARE = 0.55f
+
+/** The place saved for V when it stands in K's place (a negative number, as it has no U window of its own). */
+private const val STRIP_SPOT = -2
+
 /**
- * Drags the line between the U and L rows: a press within [DIVIDER_TOUCH] (plus a margin) of the line, just below
- * the U row ([upper] high), moves it with the finger. Read here, on the whole view, which doesn't move.
+ * The line between the U and L rows, for a press within [DIVIDER_TOUCH] (plus a margin) of it, just below the U row
+ * ([upper] high). Read here, on the whole view, which doesn't move.
+ * - Up and down, it moves with the finger, making one row bigger and the other smaller. Pushed past a row's smallest
+ *   size so that row leaves the screen, it opens the other row's window full screen ([pick]: true for U), since taps
+ *   on K and L0 are the page's own (owner, 2026-12-25).
+ * - Sideways, it moves both rows ([step]: true for forward).
  */
-private fun Modifier.dividerDrag(upper: State<Dp>): Modifier =
+private fun Modifier.dividerDrag(upper: State<Dp>, pick: State<(Boolean) -> Unit>, step: State<(Boolean) -> Unit>): Modifier =
     pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -767,15 +843,54 @@ private fun Modifier.dividerDrag(upper: State<Dp>): Modifier =
             down.consume()
             // The line goes where the finger is, counted from where the drag began: no step can be lost on the way.
             val startShift = dividerShift.value
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                // The lift counts too: on a busy phone a whole drag can arrive as one move and the lift.
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            val slop = viewConfiguration.touchSlop
+            var upDown = false
+            var sideways = false
+            var last = down.position
+            fun decide(d: Offset) {
+                if (upDown || sideways) return
+                if (abs(d.x) > slop && abs(d.x) > abs(d.y) * FoundryRowDrag.SIDEWAYS_RATIO) {
+                    sideways = true
+                } else if (abs(d.y) > slop) {
+                    upDown = true
+                    dividerDragging.value = true
+                }
+            }
+            fun follow() {
+                if (!upDown) return
+                val limits = pickLimits.value
+                dividerShift.value = (startShift + (last.y - down.position.y).toDp()).coerceIn(limits.start, limits.endInclusive)
+            }
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    // The lift counts too: on a busy phone a whole drag can arrive as one move and the lift.
+                    last = change.position
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    decide(last - down.position)
+                    follow()
+                    change.consume()
+                    if (!change.pressed) break
+                }
+            } finally {
+                dividerDragging.value = false
+            }
+            if (upDown) {
                 val limits = shiftLimits.value
-                dividerShift.value =
-                    (startShift + (change.position.y - down.position.y).toDp()).coerceIn(limits.start, limits.endInclusive)
-                change.consume()
-                if (!change.pressed) break
+                val shiftNow = dividerShift.value
+                val edges = pickLimits.value
+                dividerShift.value = shiftNow.coerceIn(limits.start, limits.endInclusive)
+                when {
+                    shiftNow < edges.start + PICK_DISTANCE -> pick.value(false)
+                    shiftNow > edges.endInclusive - PICK_DISTANCE -> pick.value(true)
+                }
+            } else if (sideways) {
+                val dx = last.x - down.position.x
+                val velocity = tracker.calculateVelocity().x
+                if (abs(dx) > STEP_DISTANCE.toPx() || abs(velocity) > FLING_DP_PER_S * density) step.value(dx < 0)
             }
         }
     }
@@ -825,16 +940,27 @@ private fun GroupView(
     wide: (@Composable (isShown: Boolean, modifier: Modifier) -> Unit)? = null,
     /** K, Google's knowledge card, just before [wideAt]: landscape too, and where the search opens; -1 for none. */
     cardAt: Int = -1,
+    /** V, the video strip: under K, or in K's place without one ([nested] then); null for none. */
+    strip: (@Composable (isShown: Boolean, nested: Boolean, modifier: Modifier) -> Unit)? = null,
+    /** The window [wide] and [strip] show now, for [onPick]. */
+    wideNow: () -> FoundryWindow? = { null },
+    stripNow: () -> FoundryWindow? = { null },
+    /** Opens a window full screen: the line between the rows was dragged so the other row left the screen. */
+    onPick: (FoundryWindow?) -> Unit = {},
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     if (!landscapeUpper && wideAt >= 0 && rows.upper.size > wideAt) {
-        SplitGroupView(groupId, rows, status, wideAt, cardAt, lowerOpening, openAtStart, query, onSubmit, wide, window)
+        SplitGroupView(
+            groupId, rows, status, wideAt, cardAt, lowerOpening, openAtStart, query, onSubmit, wide, strip, wideNow,
+            stripNow, onPick, window,
+        )
         return
     }
     // A group opens where you left it: after Back from one of its Pages, from Overview, or after a restart.
     val context = LocalContext.current
     val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
-    val upper = rememberPagerState(initialPage = saved?.first ?: upperOpening) { rows.upper.size }
+    // A split view keeps V's place as a negative number (STRIP_SPOT).
+    val upper = rememberPagerState(initialPage = saved?.first?.coerceAtLeast(0) ?: upperOpening) { rows.upper.size }
     val lower = rememberPagerState(initialPage = saved?.second ?: lowerOpening) { rows.lower.size }
     val upperMoved = KeepOpeningUntilMoved(upper, upperOpening, rows.upper.size, alreadyMoved = saved != null)
     val lowerMoved = KeepOpeningUntilMoved(lower, lowerOpening, rows.lower.size, alreadyMoved = saved != null)
@@ -937,24 +1063,31 @@ private fun SplitGroupView(
     query: String,
     onSubmit: (String) -> Unit,
     wide: (@Composable (isShown: Boolean, modifier: Modifier) -> Unit)?,
+    strip: (@Composable (isShown: Boolean, nested: Boolean, modifier: Modifier) -> Unit)?,
+    wideNow: () -> FoundryWindow?,
+    stripNow: () -> FoundryWindow?,
+    onPick: (FoundryWindow?) -> Unit,
     window: @Composable (window: FoundryWindow?, isShown: Boolean, modifier: Modifier) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val before = if (cardAt >= 0) cardAt else wideAt
     val after = (rows.upper.size - wideAt - 1).coerceAtLeast(0)
-    // The U row's parts: before K or U2 (if any), K (if any), U2, after U2 (if any).
+    // The U row's parts: before K or U2 (if any), K (or V without a card, if any), U2, after U2 (if any).
     val beforePage = if (before > 0) 0 else -1
-    val cardPage = if (cardAt >= 0) beforePage + 1 else -1
-    val widePage = maxOf(beforePage, cardPage) + 1
+    val frontPage = if (cardAt >= 0 || strip != null) beforePage + 1 else -1
+    val cardPage = if (cardAt >= 0) frontPage else -1
+    val stripPage = if (cardAt < 0) frontPage else -1
+    val widePage = maxOf(beforePage, frontPage) + 1
     val afterPage = if (after > 0) widePage + 1 else -1
     val parts = widePage + 1 + (if (after > 0) 1 else 0)
-    // A search with a knowledge card opens on it, U2 one swipe on (owner, 2026-12-19).
-    val openingPage = if (cardPage >= 0) cardPage else widePage
+    // A search with a knowledge card opens on it, U2 one swipe on (owner, 2026-12-19); without one, on V (2026-12-25).
+    val openingPage = if (frontPage >= 0) frontPage else widePage
     // Positions are kept as the window's place in the whole U row, as before.
     val saved = remember(groupId) { FoundrySearchGroups.position(context, groupId) }
     val savedUpper = saved?.first
     fun partOf(i: Int) = when {
+        i == STRIP_SPOT -> if (frontPage >= 0) frontPage else widePage
         i < before -> beforePage.coerceAtLeast(0)
         i == cardAt -> cardPage
         i == wideAt -> widePage
@@ -962,7 +1095,7 @@ private fun SplitGroupView(
     }
     val outer = rememberPagerState(initialPage = savedUpper?.let(::partOf) ?: openingPage) { parts }
     val afterRow = rememberPagerState(
-        initialPage = ((savedUpper ?: 0) - wideAt - 1).coerceIn(0, (after - 1).coerceAtLeast(0)),
+        initialPage = ((savedUpper ?: 0).coerceAtLeast(0) - wideAt - 1).coerceIn(0, (after - 1).coerceAtLeast(0)),
     ) { after }
     val lower = rememberPagerState(initialPage = saved?.second ?: lowerOpening) { rows.lower.size }
     val outerMoved = KeepOpeningUntilMoved(outer, openingPage, parts, alreadyMoved = saved != null)
@@ -971,6 +1104,7 @@ private fun SplitGroupView(
     fun current(): Int = when (outer.settledPage) {
         beforePage -> 0
         cardPage -> cardAt
+        stripPage -> STRIP_SPOT
         afterPage -> wideAt + 1 + afterRow.settledPage
         else -> wideAt
     }
@@ -991,8 +1125,49 @@ private fun SplitGroupView(
         }
     }
 
+    /** The window the U row shows now (its left one), opened when the L row is dragged off the screen. */
+    fun upperNow(): FoundryWindow? = when (outer.settledPage) {
+        cardPage -> rows.upper.getOrNull(cardAt)
+        stripPage -> stripNow()
+        widePage -> if (wide != null) wideNow() else rows.upper.getOrNull(wideAt)
+        else -> rows.upper.getOrNull(current())
+    }
+    // A sideways swipe on the line moves both rows (owner, 2026-12-25): L by one window; U by one landscape part, or by
+    // two portrait windows (the pair on screen).
+    fun step(forward: Boolean) {
+        val by = if (forward) 1 else -1
+        scope.launch {
+            launch { lower.animateScrollToPage((lower.currentPage + by).coerceIn(0, (rows.lower.size - 1).coerceAtLeast(0))) }
+            val inAfter = outer.currentPage == afterPage
+            when {
+                inAfter && forward && afterRow.canScrollForward ->
+                    afterRow.animateScrollToPage((afterRow.currentPage + 2).coerceAtMost(after - 1))
+                inAfter && !forward && afterRow.currentPage > 0 ->
+                    afterRow.animateScrollToPage((afterRow.currentPage - 2).coerceAtLeast(0))
+                else -> {
+                    val to = (outer.currentPage + by).coerceIn(0, parts - 1)
+                    if (to == afterPage && forward) afterRow.scrollToPage(0)
+                    outer.animateScrollToPage(to)
+                }
+            }
+        }
+    }
     val currentUpper = remember { mutableStateOf(0.dp) }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().dividerDrag(currentUpper)) {
+    val pickState = androidx.compose.runtime.rememberUpdatedState<(Boolean) -> Unit> { upperPicked ->
+        onPick(if (upperPicked) upperNow() else rows.lower.getOrNull(lower.currentPage))
+    }
+    val stepState = androidx.compose.runtime.rememberUpdatedState(::step)
+    // How much of V's band shows under K: all of it on K, none a part away, in between during the swipe.
+    val bandShare by remember(cardPage, strip != null) {
+        derivedStateOf {
+            if (cardPage < 0 || strip == null) {
+                0f
+            } else {
+                (1f - abs(outer.currentPage + outer.currentPageOffsetFraction - cardPage)).coerceIn(0f, 1f)
+            }
+        }
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().dividerDrag(currentUpper, pickState, stepState)) {
         // Each part of the U row is a little narrower than the screen, so the next one shows at the right edge and says
         // there is more (owner, 2026-12-19: "|[=u2=][|").
         val pageWidth = maxWidth - EDGE * 2 - PEEK
@@ -1000,12 +1175,22 @@ private fun SplitGroupView(
         val pairWidth = (pageWidth - GAP) / 2
         // One height for the whole U row, U2's, whichever part is on screen (owner, 2026-12-19: "make all u series the
         // same height as u2"); the divider under it moves it, at the L row's expense or gain.
-        var shift by dividerShift
-        val upperHeight = (landscape + shift).coerceIn(MIN_ROW_HEIGHT, maxHeight - MIN_ROW_HEIGHT - SEARCH_OVER_L0)
+        val shift by dividerShift
+        val band = landscape * STRIP_BAND_SHARE * bandShare
+        // While the line is dragged, either row can be pushed off the screen (that opens the other); otherwise both
+        // keep a usable size.
+        val room = maxHeight - band - DIVIDER_TOUCH - GAP * 3
+        val upperHeight =
+            if (dividerDragging.value) {
+                (landscape + shift).coerceIn(0.dp, room)
+            } else {
+                (landscape + shift).coerceIn(MIN_ROW_HEIGHT, maxHeight - band - MIN_ROW_HEIGHT - SEARCH_OVER_L0)
+            }
         // Where the line is, and how far it may go, for the drag (which clamps as it goes).
         SideEffect {
-            currentUpper.value = upperHeight
-            shiftLimits.value = (MIN_ROW_HEIGHT - landscape)..(maxHeight - MIN_ROW_HEIGHT - SEARCH_OVER_L0 - landscape)
+            currentUpper.value = upperHeight + band + if (band > 0.dp) GAP else 0.dp
+            shiftLimits.value = (MIN_ROW_HEIGHT - landscape)..(maxHeight - band - MIN_ROW_HEIGHT - SEARCH_OVER_L0 - landscape)
+            pickLimits.value = (-landscape)..(room - landscape)
         }
         val outerShown by mostlyVisible(outer)
         val afterShown by mostlyVisible(afterRow)
@@ -1036,7 +1221,8 @@ private fun SplitGroupView(
                                 }
                             }
                         }
-                        else -> NestedPairs(afterRow, pairWidth) { i ->
+                        stripPage -> strip?.invoke(stripPage in outerShown, true, Modifier.fillMaxSize())
+                        else -> NestedPairs(afterRow, PageSize.Fixed(pairWidth)) { i ->
                             val at = wideAt + 1 + i
                             window(rows.upper.getOrNull(at), at in shown, Modifier.fillMaxSize())
                         }
@@ -1049,6 +1235,11 @@ private fun SplitGroupView(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = DOTS_INSET),
                     jump = ::jump,
                 )
+            }
+            if (band > 0.dp && strip != null) {
+                Box(modifier = Modifier.fillMaxWidth().height(band).clipToBounds()) {
+                    strip(bandShare > 0.5f, false, Modifier.fillMaxWidth().height(landscape * STRIP_BAND_SHARE))
+                }
             }
             // The line between the U and L rows: drag it to make one bigger and the other smaller (owner, 2026-12-19).
             // The drag is read on the whole view (dividerDrag), which stays put: the line itself moves with the finger.
@@ -1066,7 +1257,7 @@ private fun SplitGroupView(
             }
             if (rows.lower.isNotEmpty()) {
                 val lowerShown by mostlyVisible(lower)
-                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                     WindowRow(state = lower, pageSize = PageSize.Fill, modifier = Modifier.fillMaxSize()) { i ->
                         window(rows.lower[i], i == lower.settledPage, Modifier.fillMaxSize())
                     }
@@ -1102,13 +1293,13 @@ private fun SplitGroupView(
  * once swiped past either end. The U row leaves the swipes that start on it to it.
  */
 @Composable
-private fun NestedPairs(state: PagerState, pairWidth: Dp, page: @Composable (Int) -> Unit) {
+private fun NestedPairs(state: PagerState, pageSize: PageSize, page: @Composable (Int) -> Unit) {
     val outer = LocalNestedRows.current
     val area = remember { Any() }
     DisposableEffect(outer) { onDispose { outer?.areas?.remove(area) } }
     WindowRow(
         state = state,
-        pageSize = PageSize.Fixed(pairWidth),
+        pageSize = pageSize,
         modifier = Modifier.fillMaxSize().onGloballyPositioned { outer?.areas?.set(area, it.boundsInRoot()) },
         edge = 0.dp,
         page = page,
@@ -1898,6 +2089,8 @@ private fun WindowPage(
                 frame.pageEdge = { towardTop -> FoundryReader.atEdge(liveId, towardTop) }
                 frame.onTap = { onTap(liveId) }
                 frame.onLongPress = { onLongPress(liveId) }
+                // K and L0 are used like the page itself (owner, 2026-12-25); dragging the line opens them.
+                frame.interactive = window.panel || window.role == FoundryWindow.Role.AI_MODE
             },
             onRelease = { frame ->
                 (frame.getChildAt(0) as? EngineView)?.let {

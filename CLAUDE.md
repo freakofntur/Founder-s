@@ -402,6 +402,12 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
 - **U row layout (owner, 2026-12-19, evening):** every U window has U2's height (landscape, LOWER_ASPECT of the page
   width); each U part is PEEK (32 dp) narrower than the screen so the next one shows at the right (`|[=U2=][|`); a
   draggable line between the U and L rows resizes them (kept while the app runs).
+- **Using K and L0, V strip (owner, 2026-12-25):** K and L0 are used like the page itself: taps, long presses and
+  links go to the page; only a clearly sideways drag moves the row (`SidewaysSwipeFrame.interactive`). To open one
+  full screen, drag the line between the rows until the other row is (nearly) off the screen. A sideways swipe on the
+  line moves both rows: L by one window, U by one landscape part or by two portrait windows. **V** (asked for as
+  "U2 alt b", named by Claude) = a full-width strip of U1's videos (U1l1, U1l2…, not U1l0): under K when there is a card
+  (first screen K / V / L0), else in K's place, where the search then opens.
 - **The three kinds of results (owner's model, 2026-12-19):**
   1. **Google's own pages, conditioned by Foundry:** U0 (Google results), L0 (AI answer), U1u0 (Google Images),
      U1l0 (Google Videos).
