@@ -454,6 +454,7 @@ object FoundrySearchGroups {
             }
             openCardPage(app, id, query)
         }
+        lookUpOwn(app, id, query)
         reading.value += id
         main.postDelayed({ addSources(app, id, emptyList()) }, GIVE_UP_MS)
         main.postDelayed({ stopReading(id) }, STOP_READING_MS)
@@ -556,6 +557,7 @@ object FoundrySearchGroups {
                 },
                 onPanel = { url, title, copy -> addPanel(context, groupId, url, title, copy) },
                 onNoPanel = {
+                    cardKnown += groupId
                     noCard = true
                     closeIfDone()
                 },
@@ -567,16 +569,76 @@ object FoundrySearchGroups {
     /** Google's own answer for the search, isolated from its "All" page ([url]), as K; once per search. */
     @MainThread
     private fun addPanel(context: Context, groupId: String, url: String, title: String, copy: String) {
+        cardKnown += groupId
         if (copy.isNotBlank()) answerCopies[groupId] = copy
         // The card page opened with the search becomes K's own tab: nothing loads twice.
         val cardTab = cardPages.remove(groupId)
+        // Google stays the main source: its card takes the place of Foundry's own.
+        val ownTab = load(context)[groupId]?.windows?.firstOrNull { it.key == OWN_PANEL }?.tabId
         update(context, groupId) { group ->
-            if (group.windows.any { it.panel }) return@update group
+            if (group.windows.any { it.panel && it.key != OWN_PANEL }) return@update group
             val panel =
                 FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true, tabId = cardTab)
-            group.copy(windows = group.windows + panel, sourcesRead = true)
+            group.copy(windows = group.windows.filter { it.key != OWN_PANEL } + panel, sourcesRead = true)
+        }
+        ownTab?.let { context.components.useCases.tabsUseCases.removeTab(it) }
+    }
+
+    /** Searches whose Google card page has said whether there is a card. Not saved. */
+    private val cardKnown = HashSet<String>()
+
+    /** Foundry's own card and first results for each search (see [FoundryOpenSearch]). Not saved. */
+    private val ownCards = HashMap<String, FoundryOpenSearch.Card>()
+    private val ownResults = HashMap<String, List<FoundrySource>>()
+
+    /**
+     * Looks the search up in Foundry's own sources as it starts (owner, 2026-12-29: "if they gatekeep, we build our
+     * own"). Google stays the main source; Foundry's own card shows as K if Google hasn't said within [OWN_CARD_MS]
+     * whether it has one (and goes when Google's comes), and its first result fills U2 if Google gave none within
+     * [OWN_TOP_MS]: blocked, or slow.
+     */
+    @MainThread
+    private fun lookUpOwn(context: Context, groupId: String, query: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { FoundryOpenSearch.card(query) }?.let { ownCards[groupId] = it }
+            useOwn(context, groupId)
+        }
+        scope.launch {
+            ownResults[groupId] = withContext(Dispatchers.IO) { FoundryOpenSearch.results(query) }
+            useOwn(context, groupId)
+        }
+        main.postDelayed({ useOwn(context, groupId) }, OWN_CARD_MS)
+        main.postDelayed({ useOwn(context, groupId) }, OWN_TOP_MS)
+    }
+
+    @MainThread
+    private fun useOwn(context: Context, groupId: String) {
+        val group = load(context)[groupId] ?: return
+        val age = System.currentTimeMillis() - group.created
+        val card = ownCards[groupId]
+        if (card != null && age >= OWN_CARD_MS && groupId !in cardKnown && group.windows.none { it.panel }) {
+            ownCards.remove(groupId)
+            answerCopies[groupId] = card.html
+            update(context, groupId) { g ->
+                if (g.windows.any { it.panel }) return@update g
+                val own = FoundryWindow(OWN_PANEL, FoundryWindow.Role.SOURCE, card.url, card.title, panel = true)
+                g.copy(windows = g.windows + own, sourcesRead = true)
+            }
+        }
+        val first = ownResults[groupId]?.firstOrNull()
+        if (first != null && age >= OWN_TOP_MS && tops[groupId]?.containsKey(FoundrySource.Kind.PAGE) != true) {
+            takeTop(context, groupId, FoundrySource.Kind.PAGE, listOf(first))
         }
     }
+
+    /** K's key when it shows Foundry's own card (Google's is "panel"). */
+    private const val OWN_PANEL = "panel-own"
+
+    /** How long Google gets to say whether it has a card before Foundry's own shows (it is replaced if Google's comes). */
+    private const val OWN_CARD_MS = 4_000L
+
+    /** How long Google gets to give the first result before Foundry's own fills U2. */
+    private const val OWN_TOP_MS = 10_000L
 
     /**
      * Before a window opens as a Page, or when it is reloaded: if its tab still shows a copy (of Google's own answer,
@@ -976,6 +1038,9 @@ object FoundrySearchGroups {
         ids.forEach { id ->
             tops.remove(id)
             answerCopies.remove(id)
+            cardKnown.remove(id)
+            ownCards.remove(id)
+            ownResults.remove(id)
         }
         val remembered = loadPositions(context)
         if (ids.any { remembered.remove(it) != null }) savePositions(context, remembered)
