@@ -38,14 +38,14 @@ object FoundryOpenSearch {
         runCatching { findCard(query.trim()) }
             .onFailure { Log.w(LOG_TAG, "card: $it") }
             .getOrNull()
-            .also { Log.i(LOG_TAG, "card for \"$query\": ${it?.title ?: "none"}") }
+            .also { Log.i(LOG_TAG, "own card: ${if (it != null) "found" else "none"}") }
 
     /** Foundry's own first web results for [query] (up to five), or none. */
     fun results(query: String): List<FoundrySource> =
         runCatching { findResults(query.trim()) }
             .onFailure { Log.w(LOG_TAG, "results: $it") }
             .getOrDefault(emptyList())
-            .also { Log.i(LOG_TAG, "first result for \"$query\": ${it.firstOrNull()?.url ?: "none"}") }
+            .also { Log.i(LOG_TAG, "own results: ${it.size}") }
 
     // ---------------------------------------------------------------- cards
 
@@ -139,7 +139,8 @@ object FoundryOpenSearch {
         val code = now.optInt("weather_code")
         return Card(
             "Weather in ${p.name}",
-            "https://open-meteo.com/en/docs?latitude=${p.lat}&longitude=${p.lon}",
+            // A forecast made for people (Open-Meteo's own site is for developers).
+            "https://www.windy.com/?${p.lat},${p.lon},10",
             page(
                 "Weather in ${p.name}",
                 "<div class=k>Weather · ${esc(p.name)}, ${esc(p.country)}</div>" +
@@ -318,7 +319,8 @@ object FoundryOpenSearch {
         if (abs(v - Math.round(v)) < 1e-9 && abs(v) < 1e15) {
             Math.round(v).toString()
         } else {
-            "%.6g".format(Locale.ROOT, v).let { if ('e' in it) it else it.trimEnd('0').trimEnd('.') }
+            // Only zeros after a decimal point go ("176370" keeps its zero).
+            "%.6g".format(Locale.ROOT, v).let { if ('.' in it && 'e' !in it) it.trimEnd('0').trimEnd('.') else it }
         }
 
     private fun numberCard(what: String, answer: String, url: String) =

@@ -570,18 +570,23 @@ object FoundrySearchGroups {
     @MainThread
     private fun addPanel(context: Context, groupId: String, url: String, title: String, copy: String) {
         cardKnown += groupId
+        val own = load(context)[groupId]?.windows?.firstOrNull { it.key == OWN_PANEL }
+        // Foundry's own card's copy must never stand in for Google's.
+        if (own != null) answerCopies.remove(groupId)
         if (copy.isNotBlank()) answerCopies[groupId] = copy
         // The card page opened with the search becomes K's own tab: nothing loads twice.
         val cardTab = cardPages.remove(groupId)
         // Google stays the main source: its card takes the place of Foundry's own.
-        val ownTab = load(context)[groupId]?.windows?.firstOrNull { it.key == OWN_PANEL }?.tabId
+        val ownTab = own?.tabId
         update(context, groupId) { group ->
             if (group.windows.any { it.panel && it.key != OWN_PANEL }) return@update group
             val panel =
                 FoundryWindow("panel", FoundryWindow.Role.SOURCE, url, title.ifBlank { "Google" }, panel = true, tabId = cardTab)
             group.copy(windows = group.windows.filter { it.key != OWN_PANEL } + panel, sourcesRead = true)
         }
-        ownTab?.let { context.components.useCases.tabsUseCases.removeTab(it) }
+        // Not a page the user is reading full screen now: that one stays open, as a tab of its own.
+        ownTab?.takeIf { it != context.components.core.store.state.selectedTabId }
+            ?.let { context.components.useCases.tabsUseCases.removeTab(it) }
     }
 
     /** Searches whose Google card page has said whether there is a card. Not saved. */
@@ -599,24 +604,28 @@ object FoundrySearchGroups {
      */
     @MainThread
     private fun lookUpOwn(context: Context, groupId: String, query: String) {
-        scope.launch {
-            withContext(Dispatchers.IO) { FoundryOpenSearch.card(query) }?.let { ownCards[groupId] = it }
-            useOwn(context, groupId)
-        }
-        scope.launch {
-            ownResults[groupId] = withContext(Dispatchers.IO) { FoundryOpenSearch.results(query) }
-            useOwn(context, groupId)
-        }
-        main.postDelayed({ useOwn(context, groupId) }, OWN_CARD_MS)
-        main.postDelayed({ useOwn(context, groupId) }, OWN_TOP_MS)
+        // Only once Google is late: the search goes to other sites only when it has to (code review, 2026-12-29).
+        main.postDelayed({
+            if (groupId in cardKnown || load(context)[groupId]?.windows?.any { it.panel } != false) return@postDelayed
+            scope.launch {
+                withContext(Dispatchers.IO) { FoundryOpenSearch.card(query) }?.let { ownCards[groupId] = it }
+                useOwn(context, groupId)
+            }
+        }, OWN_CARD_MS)
+        main.postDelayed({
+            if (tops[groupId]?.containsKey(FoundrySource.Kind.PAGE) == true || load(context)[groupId] == null) return@postDelayed
+            scope.launch {
+                ownResults[groupId] = withContext(Dispatchers.IO) { FoundryOpenSearch.results(query) }
+                useOwn(context, groupId)
+            }
+        }, OWN_TOP_MS)
     }
 
     @MainThread
     private fun useOwn(context: Context, groupId: String) {
         val group = load(context)[groupId] ?: return
-        val age = System.currentTimeMillis() - group.created
         val card = ownCards[groupId]
-        if (card != null && age >= OWN_CARD_MS && groupId !in cardKnown && group.windows.none { it.panel }) {
+        if (card != null && groupId !in cardKnown && group.windows.none { it.panel }) {
             ownCards.remove(groupId)
             answerCopies[groupId] = card.html
             update(context, groupId) { g ->
@@ -625,11 +634,15 @@ object FoundrySearchGroups {
                 g.copy(windows = g.windows + own, sourcesRead = true)
             }
         }
-        val first = ownResults[groupId]?.firstOrNull()
-        if (first != null && age >= OWN_TOP_MS && tops[groupId]?.containsKey(FoundrySource.Kind.PAGE) != true) {
+        val first = ownResults.remove(groupId)?.firstOrNull()
+        if (first != null && tops[groupId]?.containsKey(FoundrySource.Kind.PAGE) != true) {
             takeTop(context, groupId, FoundrySource.Kind.PAGE, listOf(first))
+            ownTops += groupId
         }
     }
+
+    /** Searches whose first result (U2) is Foundry's own, until Google's takes its place. Not saved. */
+    private val ownTops = HashSet<String>()
 
     /** K's key when it shows Foundry's own card (Google's is "panel"). */
     private const val OWN_PANEL = "panel-own"
@@ -713,10 +726,24 @@ object FoundrySearchGroups {
     @MainThread
     private fun takeTop(context: Context, groupId: String, kind: FoundrySource.Kind, sources: List<FoundrySource>) {
         val byKind = tops.getOrPut(groupId) { HashMap() }
-        if (kind !in byKind) {
-            byKind[kind] = sources.first()
-            fill(context, groupId)
+        val own = byKind[kind]?.takeIf { kind == FoundrySource.Kind.PAGE && groupId in ownTops }
+        if (kind in byKind && own == null) return
+        if (own != null) {
+            // Google's first result came after all: it takes the place of Foundry's own (Google stays the main source).
+            ownTops -= groupId
+            if (sourceIdentity(own.url) == sourceIdentity(sources.first().url)) return
+            val selected = context.components.core.store.state.selectedTabId
+            var gone: String? = null
+            update(context, groupId) { g ->
+                val old = g.windows.firstOrNull { it.filler && it.kind == kind && sourceIdentity(it.url) == sourceIdentity(own.url) }
+                if (old == null || (old.tabId != null && old.tabId == selected)) return@update g
+                gone = old.tabId
+                g.copy(windows = g.windows - old)
+            }
+            gone?.let { context.components.useCases.tabsUseCases.removeTab(it) }
         }
+        byKind[kind] = sources.first()
+        fill(context, groupId)
     }
 
     /**
@@ -730,7 +757,7 @@ object FoundrySearchGroups {
         val found = tops[groupId] ?: return
         update(context, groupId) { group ->
             val present =
-                group.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn }
+                group.windows.filter { it.role == FoundryWindow.Role.SOURCE && !it.isStandIn && !it.panel }
                     .mapTo(HashSet()) { sourceIdentity(it.url) }
             val added =
                 found.mapNotNull { (kind, top) ->
@@ -1041,6 +1068,7 @@ object FoundrySearchGroups {
             cardKnown.remove(id)
             ownCards.remove(id)
             ownResults.remove(id)
+            ownTops.remove(id)
         }
         val remembered = loadPositions(context)
         if (ids.any { remembered.remove(it) != null }) savePositions(context, remembered)

@@ -456,18 +456,20 @@ Spec: `docs/design/service-tabs.md`, "Results as a tab group". Code: `java/.../f
   edge (`VerticalDots`); U0's own view keeps them sideways. Each series of windows is
   framed in its own colour for now (`SERIES_COLOURS`: pages orange, U0 green, pictures blue, videos pink, AIs yellow). A search opens on U1/U2 (U0 one swipe back) and **L0, the AI answer**. Every group reopens
   where it was left, also after a restart (`foundry-group-positions.json`, `FoundrySearchGroups.position`).
-- **Reader mode in windows (decided by Founder, 2026-12-01):** our own built-in extension, not Fenix's ReaderView
-  feature (that one only drives the selected tab through its own toolbar flow). `reader.js` plus Mozilla's
-  Readability 0.4.2 (copied from android-components) runs on every http(s) page but does nothing unless the app says
-  so over the native port `foundryReader` (`FoundryReader.kt`). Windows of plain pages (`FoundryWindow.wantsReader`:
-  sources and plain-group tabs; never Google, AI windows or videos) ask for it; Readability's `isProbablyReaderable`
-  decides; the reading view is a cover over the page (closed shadow root), so the page underneath is untouched.
-  **Open shows the normal page:** whenever a tab becomes the selected tab, its cover is removed (the reading view is a
-  window aid; full screen, the real page works fine and keeps its menus, comments and logins). Cost: Readability is
-  parsed on every page load (~90 KB of script); measure on the phone. The cover is sized to the visual viewport, not
-  `inset: 0` (pages wider than the window, like cdc.gov, cut it off).
-- **L0 is just the answer (2026-12-12):** its reading view has no title (the search is in the search box over it)
-  and no "Google AI answer" line (Google's icon marks it); 34 px on top leave room for the status pill.
+- **No reading views (owner, 2026-12-29: "remove the reading mode", L0's too; replaces the 2026-12-01 reader and
+  the 2026-12-12 "L0 is just the answer"):** tiles show the page itself (`reader.js`, ~200 lines: phone-width fit,
+  sticky bars hidden, opens at the article, theme flip, scroll edges for U2); L0 is Google's AI Mode page itself.
+  Readability is gone from the extension, and Firefox's Reader View button is hidden (patch 0003, `BrowserFragment`
+  reports reader mode as never available).
+- **Foundry's own sources (owner, 2026-12-29: "if they gatekeep, we just have to build our own"):**
+  `FoundryOpenSearch` looks a search up in open sources only once Google is late (no card news at 4 s, no first result
+  at 10 s), so queries go to other sites only when needed: time and maths/units on the phone, weather
+  (Open-Meteo, no key), people/places/things (Wikipedia summary, title must equal the search), first results
+  (DuckDuckGo's plain page, else Wikipedia search). Requests say they are Foundry; no disguise. Google stays the main
+  source: the own card shows as K (key `panel-own`, a `data:` copy; Open loads its page) only if Google hasn't said
+  within 4 s whether it has a card, and Google's card replaces it (never closing a tab open full screen); the own first
+  result fills U2 only if Google gave none in 10 s, and Google's later first result replaces it. Next phases (proposed): measure 50 searches against Google; own index of the most-used sites from
+  Common Crawl.
 - **L0 scrolls to the answer:** in the short L0 window Google's header and "Ask anything" bar hide the answer, so
   `aimode.js` scrolls just past the question bubble once the answer is in (once per load, not if already scrolled).
 - **One group system: Fenix's native tab groups (decided by Founder, 2026-11-28).** Fenix already has full tab groups
