@@ -122,12 +122,12 @@
    */
   const inWindow = () => !!document.documentElement?.hasAttribute("data-foundry-window");
   /**
-   * Pages reader.js leaves alone (same list as its SKIP, except Google's AI answer, which it reads) never get the mark
+   * Pages reader.js leaves alone (same list as its SKIP) never get the mark
    * from it: for them the window's size decides, which is safe there because no reading view changes their size.
    */
   const NO_READER =
     /(^|\.)(google\.[a-z.]+|claude\.ai|chatgpt\.com|openai\.com|youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly)$/
-      .test(location.hostname) && new URLSearchParams(location.search).get("udm") !== "50";
+      .test(location.hostname);
   function markBySize() {
     if (NO_READER && document.documentElement) {
       document.documentElement.toggleAttribute("data-foundry-window", inPreview());

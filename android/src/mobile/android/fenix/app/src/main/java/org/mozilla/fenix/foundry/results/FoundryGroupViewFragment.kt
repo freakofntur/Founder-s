@@ -2150,8 +2150,8 @@ private fun WindowPage(
         return
     }
     val liveId = id ?: return
-    // Plain pages read as articles; L0 shows just Google's answer (owner, 2026-12-05).
-    if (window.wantsReader || window.role == FoundryWindow.Role.AI_MODE) {
+    // Plain pages are laid out for the window (L0 is Google's AI Mode page itself, owner 2026-12-29).
+    if (window.wantsReader) {
         LaunchedEffect(current, liveId) { FoundryReader.attach(context, current, liveId) }
     }
     if (window.role == FoundryWindow.Role.AI_MODE) {

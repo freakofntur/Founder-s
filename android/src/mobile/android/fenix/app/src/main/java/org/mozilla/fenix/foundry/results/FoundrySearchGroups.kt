@@ -407,32 +407,6 @@ object FoundrySearchGroups {
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val state = MutableStateFlow<Map<String, FoundrySearchGroup>?>(null)
 
-    /** The search a tab's window belongs to, if any: its windows' reading views jump to the passage it asks about. */
-    fun queryOf(tabId: String): String? = state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } }?.query
-
-    /** The opening of each search's AI answer, by group (see [setAnswer]). Not saved. */
-    private val answers = HashMap<String, String>()
-
-    /**
-     * The opening of the AI answer in the AI Mode tab [tabId] (L0's reading view sends it): the facts and numbers in it
-     * find the passage that backs them up in each source's window. Returns the tabs of that search's windows.
-     */
-    @MainThread
-    fun setAnswer(tabId: String, text: String): List<String> {
-        val group = state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } } ?: return emptyList()
-        if (answers[group.id] == text) return emptyList()
-        answers[group.id] = text
-        return group.windows.mapNotNull { it.tabId }.filter { it != tabId }
-    }
-
-    /** The opening of the AI answer of the search a tab's window belongs to, if it is in. */
-    fun answerOf(tabId: String): String? =
-        state.value?.values?.firstOrNull { g -> g.windows.any { it.tabId == tabId } }?.let { answers[it.id] }
-
-    /** The sentence the answer cites from a tab's window, if any. */
-    fun passageOf(tabId: String): String? =
-        state.value?.values?.firstNotNullOfOrNull { g -> g.windows.firstOrNull { it.tabId == tabId } }?.passage
-
     /** The tabs of every search group's windows: hidden from the address bar's tab switcher (audit item 12). */
     fun windowTabIds(context: Context): Set<String> =
         groups(context).value?.values?.flatMapTo(HashSet()) { g -> g.windows.mapNotNull { it.tabId } }.orEmpty()
@@ -1001,7 +975,6 @@ object FoundrySearchGroups {
         // Per-search leftovers of a group that is gone (audit item 11).
         ids.forEach { id ->
             tops.remove(id)
-            answers.remove(id)
             answerCopies.remove(id)
         }
         val remembered = loadPositions(context)

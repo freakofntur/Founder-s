@@ -6,7 +6,7 @@
     }
   },
   "name": "Foundry Results",
-  "version": "3.90",
+  "version": "3.91",
   "background": {
     "scripts": [
       "background.js"
@@ -28,8 +28,6 @@
         "https://*/*"
       ],
       "js": [
-        "readability/readability-readerable-0.4.2.js",
-        "readability/readability-0.4.2.js",
         "reader.js"
       ],
       "run_at": "document_start"
